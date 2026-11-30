@@ -105,6 +105,53 @@ test('the button rewrites the draft and can put it back', async ($, on) => {
   await ui.unmount()
 })
 
+test('restore keeps the saved draft when the prompt box refuses it', async ($, on) => {
+  let box = 'сделай мне скрипт для бэкапа'
+  // The box takes the rewrite, then refuses the restore.
+  let isTaking = true
+  const toasts: string[] = []
+
+  on('prompt.read', () => ({ value: { text: box, cursor: box.length } }))
+  on('prompt.fill', (_, e) => {
+    if (!isTaking) {
+      return { isFilled: false }
+    }
+
+    box = e.text
+
+    return { isFilled: true }
+  })
+  on('model.complete', () => ({
+    value: {
+      isAnswered: true,
+      text: '{"prompt":"Напиши bash-скрипт для бэкапа"}',
+      usage: { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
+    },
+  }))
+  on('ui.toast', (_, e) => {
+    toasts.push(e.text)
+
+    return { value: undefined }
+  })
+
+  const ui = await $.ui.mount(BAND)
+  await ui.press({ key: 'rewrite' })
+  expect(box).toBe('Напиши bash-скрипт для бэкапа')
+
+  isTaking = false
+  await ui.press({ key: 'restore' })
+
+  expect(box).toBe('Напиши bash-скрипт для бэкапа')
+  expect(toasts[toasts.length - 1]).toBe('Prompt-master: поле ввода не приняло черновик. Он сохранён — нажми ↩ Вернуть черновик, чтобы попробовать ещё раз')
+  expect(await ui.find({ type: 'Button', key: 'restore' })).toBeDefined()
+
+  // Once the box takes it, the draft comes back.
+  isTaking = true
+  await ui.press({ key: 'restore' })
+  expect(box).toBe('сделай мне скрипт для бэкапа')
+  await ui.unmount()
+})
+
 test('the draft language comes from its letters', () => {
   expect(languageOf('напиши тест')).toBe('Russian')
   expect(languageOf('сделай мне скрипт')).toBe('Russian')
@@ -117,6 +164,45 @@ test('the draft language comes from its letters', () => {
   expect(languageOf('напиши тест за функцију')).toBe('the same language as the draft')
   expect(languageOf('функцияға тест жаз')).toBe('the same language as the draft')
   expect(languageOf('това трябва да работи')).toBe('the same language as the draft')
+})
+
+test('a Cyrillic quote in an English draft does not make it Russian', () => {
+  const draft = "Fix the 'Сохранить' button on the settings page so it saves the form"
+
+  expect(languageOf(draft)).toBe('the same language as the draft')
+  expect(uiLangOf(draft)).toBe('en')
+  expect(languageOf('Исправь функцию getUserById в src/api/users.ts')).toBe('Russian')
+  expect(languageOf('Объясни, что делает `const x = useMemo(() => compute(a, b), [a, b])`')).toBe('Russian')
+})
+
+test('an English draft quoting a Russian label is not rewritten in Russian', async ($, on) => {
+  const asked: string[] = []
+  on('command.register', () => ({ value: { command: 'prompt-master' } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('prompt.fill', () => ({ isFilled: true }))
+  on('model.complete', (_, e) => {
+    asked.push(e.prompt)
+
+    return {
+      value: {
+        isAnswered: true,
+        text: '{"prompt":"ok"}',
+        usage: { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
+      },
+    }
+  })
+
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await $.command.run({
+    command: 'prompt-master',
+    args: "Fix the 'Сохранить' button on the settings page so it saves the form",
+    origin: { kind: 'composer' },
+    presentation: { isFullscreen: false, columns: 80 },
+  })
+
+  expect(asked.length).toBe(1)
+  expect(asked[0]).not.toContain('Write in Russian.')
+  expect(asked[0]).toContain('Write in the same language as the draft.')
 })
 
 test('the first reply is read as questions or as the prompt', () => {

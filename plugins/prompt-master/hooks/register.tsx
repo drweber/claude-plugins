@@ -63,11 +63,21 @@ const OTHER_CYRILLIC = /[ђјљњћџѓќѕәғқңөұүһҗҙҫӣӯӑӗҷҳҡ�
 const BULGARIAN = /(?<!\p{L})(със|във|това|този|който|която|което|които|трябва|ще|също|защото)(?!\p{L})|\p{L}ията(?!\p{L})|ъ(?![еёюяЕЁЮЯ])/iu
 
 // The draft's language by its letters, so the model does not have to guess
-// (a short Cyrillic draft could pass for Ukrainian). Cyrillic that shows no
-// sign of another language is taken as Russian; a draft in another Cyrillic
-// language is left to the model.
+// (a short Cyrillic draft could pass for Ukrainian). A language is named only
+// when most words are Cyrillic, so an English draft that quotes a Cyrillic
+// label stays English. Cyrillic that shows no sign of another language is
+// taken as Russian; a draft in another Cyrillic language is left to the model.
 export function languageOf(draft: string): string {
   if (!/[а-яёА-ЯЁ]/.test(draft) || OTHER_CYRILLIC.test(draft) || BULGARIAN.test(draft)) {
+    return SAME
+  }
+
+  // Code says nothing about the language of the prose around it.
+  const words = draft.replace(/```[\s\S]*?```|`[^`]*`/g, ' ').split(/\s+/)
+  const cyrillic = words.filter(w => /\p{Script=Cyrillic}/u.test(w)).length
+  const latin = words.filter(w => /\p{Script=Latin}/u.test(w) && !/\p{Script=Cyrillic}/u.test(w)).length
+
+  if (cyrillic <= latin) {
     return SAME
   }
 
@@ -91,6 +101,7 @@ const TEXT = {
     cancelled: 'Prompt-master: cancelled, the draft is untouched',
     filled: 'Prompt rewritten: check it and send',
     notFilled: 'Prompt-master: the prompt box did not take the text. Press ↪ Insert rewrite to try again',
+    notRestored: 'Prompt-master: the prompt box did not take the draft. It is still saved: press ↩ Restore draft to try again',
     insert: '↪ Insert rewrite',
     drop: '✕ Discard rewrite',
     badReply: 'the model sent no usable reply',
@@ -118,6 +129,7 @@ const TEXT = {
     cancelled: 'Prompt-master: отменено, черновик не тронут',
     filled: 'Промпт переписан — проверь и отправь',
     notFilled: 'Prompt-master: поле ввода не приняло текст. Нажми ↪ Вставить промпт, чтобы попробовать ещё раз',
+    notRestored: 'Prompt-master: поле ввода не приняло черновик. Он сохранён — нажми ↩ Вернуть черновик, чтобы попробовать ещё раз',
     insert: '↪ Вставить промпт',
     drop: '✕ Выбросить промпт',
     badReply: 'модель не прислала годного ответа',
@@ -458,10 +470,19 @@ export const register: Register = on => {
     const restore = async () => {
       const text = await read($, original)
 
-      if (text !== null) {
-        await $.prompt.fill({ text, mode: 'replace' })
-        await update($, original, () => null)
+      if (text === null) {
+        return
       }
+
+      const filled = await $.prompt.fill({ text, mode: 'replace' })
+
+      // A box that did not take the draft keeps it saved, with the button.
+      if (!filled.isFilled) {
+        $.ui.toast(t.notRestored)
+        return
+      }
+
+      await update($, original, () => null)
     }
 
     // Keeps what was typed in the field on screen, then shows question `step`.

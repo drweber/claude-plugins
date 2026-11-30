@@ -44,8 +44,10 @@ draft stays as it was.
 
 Questions and the rewritten prompt are in the draft's language. Russian is told
 apart from Ukrainian by its letters, so a short Russian draft does not come back in
-Ukrainian. The band's own buttons are in Russian for a Russian draft and in English
-for any other.
+Ukrainian. A draft counts as Russian only when most of its words are Cyrillic and it
+has no marks of another Cyrillic language, so an English draft that quotes a Russian
+label stays English. The band's own buttons are in Russian for a Russian draft and in
+English for any other.
 
 Fallback: `/prompt-master <draft>` does the same for the text after the command.
 

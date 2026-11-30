@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.2 (2026-11-30)
+
+- ↩ Restore draft keeps the saved draft and its button when the prompt box does not take the text, and says so, instead of losing the draft.
+- An English draft that quotes a Cyrillic label, error or name is no longer rewritten in Russian with a Russian band: a language is named only when most of the draft's words are Cyrillic.
+
 ## 0.2.1 (2026-11-30)
 
 - A model reply in JSON that has no usable questions or prompt is reported as a failure instead of landing in the prompt box.
