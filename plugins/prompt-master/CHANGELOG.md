@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.1 (2026-11-30)
+
+- A model reply in JSON that has no usable questions or prompt is reported as a failure instead of landing in the prompt box.
+- A rewrite the prompt box refuses is kept: ↪ Insert rewrite tries again, ✕ Discard rewrite drops it.
+- Drafts in other Cyrillic languages (Bulgarian, Serbian, Macedonian, Kazakh and others) are no longer rewritten in Russian.
+- Clearing a typed answer clears it; before, the old answer was still sent.
+- Starting a new rewrite aborts a model call still running for the previous one.
+
 ## 0.2.0 (2026-11-30)
 
 - The band's own words follow the draft: Russian for a Russian draft, English for any other.

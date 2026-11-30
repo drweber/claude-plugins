@@ -108,8 +108,15 @@ test('the button rewrites the draft and can put it back', async ($, on) => {
 test('the draft language comes from its letters', () => {
   expect(languageOf('напиши тест')).toBe('Russian')
   expect(languageOf('сделай мне скрипт')).toBe('Russian')
+  expect(languageOf('создай объект')).toBe('Russian')
   expect(languageOf('зроби мені скрипт, будь ласка, і перевір')).toBe('Ukrainian')
+  expect(languageOf('зрабі тэст і праверка')).toBe('Belarusian')
   expect(languageOf('write a test')).toBe('the same language as the draft')
+  // Other Cyrillic languages are left to the model, not forced into Russian.
+  expect(languageOf('напиши тест за функцията')).toBe('the same language as the draft')
+  expect(languageOf('напиши тест за функцију')).toBe('the same language as the draft')
+  expect(languageOf('функцияға тест жаз')).toBe('the same language as the draft')
+  expect(languageOf('това трябва да работи')).toBe('the same language as the draft')
 })
 
 test('the first reply is read as questions or as the prompt', () => {
@@ -118,6 +125,14 @@ test('the first reply is read as questions or as the prompt', () => {
   })
   expect(parseFirst('{"prompt":"Сделай X"}')).toEqual({ prompt: 'Сделай X' })
   expect(parseFirst('Просто текст')).toEqual({ prompt: 'Просто текст' })
+  // A trailing note with braces doesn't break the JSON before it.
+  expect(parseFirst('{"prompt":"Do X with {y}"} Note: {x}')).toEqual({ prompt: 'Do X with {y}' })
+  // Plain text with code braces is the prompt.
+  expect(parseFirst('Write f() { return 1 } in Go')).toEqual({ prompt: 'Write f() { return 1 } in Go' })
+  // JSON without a usable shape never becomes the prompt.
+  expect(parseFirst('{"questions": []}')).toEqual({ error: 'unusable reply' })
+  expect(parseFirst('{"prompt": ""}')).toEqual({ error: 'unusable reply' })
+  expect(parseFirst('{"questions": [')).toEqual({ error: 'unusable reply' })
 })
 
 test('a vague draft gets questions, and the answers go into the rewrite', async ($, on) => {
@@ -276,5 +291,93 @@ test('an English draft gets an English band, a Russian one a Russian band', asyn
 
   await ui.press({ key: 'cancel' })
   expect(toasts).toEqual(['Prompt-master: cancelled, the draft is untouched'])
+  await ui.unmount()
+})
+
+test('an unusable JSON reply leaves the draft alone', async ($, on) => {
+  let box = 'напиши тест'
+  const toasts: string[] = []
+  on('prompt.read', () => ({ value: { text: box, cursor: box.length } }))
+  on('prompt.fill', (_, e) => {
+    box = e.text
+
+    return { isFilled: true }
+  })
+  on('model.complete', () => ({ value: { isAnswered: true, text: '{"questions": []}', usage: USAGE } }))
+  on('ui.toast', (_, e) => {
+    toasts.push(e.text)
+
+    return { value: undefined }
+  })
+
+  const ui = await $.ui.mount(BAND)
+  await ui.press({ key: 'rewrite' })
+
+  expect(box).toBe('напиши тест')
+  expect(toasts).toEqual(['Prompt-master: не получилось (модель не прислала годного ответа)'])
+  await ui.unmount()
+})
+
+test('a rewrite the box refuses can be inserted again', async ($, on) => {
+  let box = 'напиши тест'
+  let accept = false
+  on('prompt.read', () => ({ value: { text: box, cursor: box.length } }))
+  on('prompt.fill', (_, e) => {
+    if (!accept) {
+      return { isFilled: false }
+    }
+
+    box = e.text
+
+    return { isFilled: true }
+  })
+  on('model.complete', () => ({ value: { isAnswered: true, text: '{"prompt":"Сильный промпт"}', usage: USAGE } }))
+  on('ui.toast', () => ({ value: undefined }))
+
+  const ui = await $.ui.mount(BAND)
+  await ui.press({ key: 'rewrite' })
+
+  expect(box).toBe('напиши тест')
+  expect(await ui.find({ type: 'Button', key: 'insert' })).toBeDefined()
+
+  accept = true
+  await ui.press({ key: 'insert' })
+
+  expect(box).toBe('Сильный промпт')
+  expect(await ui.find({ type: 'Button', key: 'insert' })).toBeUndefined()
+  expect(await ui.find({ type: 'Button', key: 'restore' })).toBeDefined()
+  await ui.unmount()
+})
+
+test('a cleared typed answer is not sent', async ($, on) => {
+  let box = 'модулятор'
+  const asked: string[] = []
+  const replies = [
+    JSON.stringify({ questions: [{ q: 'Какой сигнал?', options: ['AM', 'FM'] }, { q: 'Язык?', options: ['Python'] }] }),
+    'Готово',
+  ]
+  on('prompt.read', () => ({ value: { text: box, cursor: box.length } }))
+  on('prompt.fill', (_, e) => {
+    box = e.text
+
+    return { isFilled: true }
+  })
+  on('model.complete', (_, e) => {
+    asked.push(e.prompt)
+
+    return { value: { isAnswered: true, text: replies[asked.length - 1] ?? '', usage: USAGE } }
+  })
+  on('ui.toast', () => ({ value: undefined }))
+
+  const ui = await $.ui.mount(BAND)
+  await ui.press({ key: 'rewrite' })
+
+  await ui.input({ key: 'a0', text: 'SSB', kind: 'change' })
+  await ui.press({ key: 'next' })
+  await ui.press({ key: 'back' })
+  await ui.input({ key: 'a0', text: '', kind: 'change' })
+  await ui.press({ key: 'write' })
+
+  expect(asked[1]).toContain('Q: Какой сигнал?\nA: (no answer)')
   await ui.unmount()
 })
