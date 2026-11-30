@@ -37,7 +37,13 @@ jobs:
           if [ "$EVENT" = "pull_request" ]; then
             base="origin/$PR_BASE"
           elif [ "$EVENT" = "push" ] && [ -n "$BEFORE" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ]; then
-            base="$BEFORE"
+            # After a force push, the old head is on no branch and the
+            # checkout doesn't fetch it, so there's nothing to compare with.
+            if git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+              base="$BEFORE"
+            else
+              echo "::warning::$BEFORE (the head before this push) isn't fetched, probably after a force push; checking without --base"
+            fi
           fi
           if [ -n "$base" ]; then
             python3 scripts/plugins.py check --base "$base"
