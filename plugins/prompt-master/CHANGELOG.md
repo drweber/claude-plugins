@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1 (2026-11-30)
+
+- ↩ Restore draft keeps the saved draft and its button when the prompt box does not take the text, and says so, instead of losing the draft.
+
 ## 0.2.0 (2026-11-30)
 
 - The band's own words follow the draft: Russian for a Russian draft, English for any other.

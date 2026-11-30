@@ -105,6 +105,53 @@ test('the button rewrites the draft and can put it back', async ($, on) => {
   await ui.unmount()
 })
 
+test('restore keeps the saved draft when the prompt box refuses it', async ($, on) => {
+  let box = 'сделай мне скрипт для бэкапа'
+  // The box takes the rewrite, then refuses the restore.
+  let isTaking = true
+  const toasts: string[] = []
+
+  on('prompt.read', () => ({ value: { text: box, cursor: box.length } }))
+  on('prompt.fill', (_, e) => {
+    if (!isTaking) {
+      return { isFilled: false }
+    }
+
+    box = e.text
+
+    return { isFilled: true }
+  })
+  on('model.complete', () => ({
+    value: {
+      isAnswered: true,
+      text: '{"prompt":"Напиши bash-скрипт для бэкапа"}',
+      usage: { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
+    },
+  }))
+  on('ui.toast', (_, e) => {
+    toasts.push(e.text)
+
+    return { value: undefined }
+  })
+
+  const ui = await $.ui.mount(BAND)
+  await ui.press({ key: 'rewrite' })
+  expect(box).toBe('Напиши bash-скрипт для бэкапа')
+
+  isTaking = false
+  await ui.press({ key: 'restore' })
+
+  expect(box).toBe('Напиши bash-скрипт для бэкапа')
+  expect(toasts[toasts.length - 1]).toBe('Prompt-master: поле ввода не приняло текст')
+  expect(await ui.find({ type: 'Button', key: 'restore' })).toBeDefined()
+
+  // Once the box takes it, the draft comes back.
+  isTaking = true
+  await ui.press({ key: 'restore' })
+  expect(box).toBe('сделай мне скрипт для бэкапа')
+  await ui.unmount()
+})
+
 test('the draft language comes from its letters', () => {
   expect(languageOf('напиши тест')).toBe('Russian')
   expect(languageOf('сделай мне скрипт')).toBe('Russian')

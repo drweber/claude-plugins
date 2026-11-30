@@ -383,10 +383,19 @@ export const register: Register = on => {
     const restore = async () => {
       const text = await read($, original)
 
-      if (text !== null) {
-        await $.prompt.fill({ text, mode: 'replace' })
-        await update($, original, () => null)
+      if (text === null) {
+        return
       }
+
+      const filled = await $.prompt.fill({ text, mode: 'replace' })
+
+      // A box that did not take the draft keeps it saved, with the button.
+      if (!filled.isFilled) {
+        $.ui.toast(t.notFilled)
+        return
+      }
+
+      await update($, original, () => null)
     }
 
     // Keeps what was typed in the field on screen, then shows question `step`.
