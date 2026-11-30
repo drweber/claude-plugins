@@ -1,0 +1,22 @@
+name: Plugin idea or feature
+description: A new plugin, or a change to an existing one
+labels: [idea]
+body:
+  - type: input
+    id: plugin
+    attributes:
+      label: Plugin
+      description: An existing plugin's name, or "new"
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem does it solve
+    validations:
+      required: true
+  - type: textarea
+    id: shape
+    attributes:
+      label: How it would work
+      description: A button, a command, a hook on tool calls, a skill... and what it costs (model calls).

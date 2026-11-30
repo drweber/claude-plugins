@@ -1,0 +1,38 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # Pinned: validate and test need no login. Bump on purpose, not by accident.
+      - name: Install Claude Code
+        run: npm install -g @anthropic-ai/claude-code@2.1.326
+
+      - name: Validate the marketplace
+        run: claude plugin validate .
+
+      - name: Validate and test each plugin
+        run: |
+          set -euo pipefail
+          for dir in plugins/*/; do
+            echo "::group::${dir}"
+            claude plugin validate "${dir}"
+            if [ -d "${dir}tests" ]; then
+              claude plugin test "${dir}"
+            fi
+            echo "::endgroup::"
+          done

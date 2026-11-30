@@ -1,6 +1,7 @@
 {
   "name": "drweber",
   "owner": { "name": "Mikalai Karytka" },
+  "description": "Claude Code plugins, skills and mods by Mikalai Karytka, each with its own version",
   "plugins": [
     {
       "name": "prompt-master",

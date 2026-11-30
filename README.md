@@ -1,5 +1,7 @@
 # claude-plugins
 
+[![ci](https://github.com/drweber/claude-plugins/actions/workflows/ci.yml/badge.svg)](https://github.com/drweber/claude-plugins/actions/workflows/ci.yml)
+
 Claude Code plugins, skills and mods by Mikalai Karytka. Each one lives in its own
 folder under `plugins/` and has its own version in its `plugin.json`, so you update
 only the ones you use.
@@ -23,7 +25,28 @@ Or add the marketplace once and pick plugins from it:
 /plugin install prompt-master@drweber
 ```
 
-Update later with `claude plugin update prompt-master@drweber`.
+In the Claude desktop app (Code tab), where `/plugin` does not run: click **+** next
+to the prompt box, then **Plugins**, **Add marketplace** with
+`drweber/claude-plugins`, then **Add plugin**.
+
+Update later with `claude plugin update prompt-master@drweber`. Each plugin's
+`CHANGELOG.md` says what changed.
+
+## Repository layout
+
+```
+.claude-plugin/marketplace.json   the list of plugins
+plugins/<name>/                   one self-contained plugin, with its own version
+AGENTS.md                         rules for coding agents (CLAUDE.md points to it)
+CONTRIBUTING.md                   how to report bugs and send changes
+```
+
+## Contributing
+
+Bug reports with the input that broke a plugin help the most. See
+[CONTRIBUTING.md](CONTRIBUTING.md); security problems go through
+[SECURITY.md](SECURITY.md). If you work with a coding agent, it should follow
+[AGENTS.md](AGENTS.md).
 
 ## License
 

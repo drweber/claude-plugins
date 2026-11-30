@@ -1,0 +1,13 @@
+# Changelog
+
+## 0.2.0 (2026-11-30)
+
+- The band's own words follow the draft: Russian for a Russian draft, English for any other.
+- English descriptions in the manifest and the README; install from `drweber/claude-plugins`.
+
+## 0.1.0 (2026-11-30)
+
+- First version: the ✨ Prompt-master button above the prompt box and `/prompt-master <draft>`.
+- Up to three clarifying questions, one at a time, before a vague draft is rewritten.
+- ✕ Cancel at every step; ↩ Restore draft after a rewrite.
+- The draft's language is detected by its letters, so Russian isn't answered in Ukrainian.

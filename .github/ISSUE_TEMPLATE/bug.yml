@@ -1,0 +1,30 @@
+name: Bug
+description: Something in a plugin doesn't work as described
+labels: [bug]
+body:
+  - type: input
+    id: plugin
+    attributes:
+      label: Plugin and version
+      description: From `claude plugin list`, e.g. prompt-master 0.2.0
+    validations:
+      required: true
+  - type: input
+    id: claude
+    attributes:
+      label: Claude Code version and surface
+      description: "`claude --version`, and terminal, desktop app or VS Code"
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, what you got. Screenshots help for UI.
+    validations:
+      required: true
+  - type: textarea
+    id: input
+    attributes:
+      label: Input that triggers it
+      description: For prompt-master, the draft. Leave out anything private.
