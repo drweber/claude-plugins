@@ -26,6 +26,16 @@ Security problems go by email, not issues: see [SECURITY.md](SECURITY.md).
    ```
 
    Hooks modules hot-reload when you edit them in a session started this way.
+   Loading the plugin also writes its type definitions to
+   `plugins/<name>/.claude-plugin/types/` (gitignored), which the plugin's
+   `tsconfig.json` extends. In a fresh clone, start a session with the command
+   above once, then type-check:
+
+   ```bash
+   npx -y -p typescript tsc -p plugins/<name>
+   ```
+
+   CI doesn't type-check (it can't generate the types), so run this yourself.
 3. Make the change. Keep it to one plugin.
 4. Add or update tests in `plugins/<name>/tests/`. A bug fix comes with a test that
    fails without it.

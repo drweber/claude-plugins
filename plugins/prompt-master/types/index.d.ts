@@ -1,5 +1,8 @@
 export type Original = string | null
 
+/** A rewrite the prompt box refused, with the draft it came from. */
+export type Unplaced = { draft: string; text: string } | null
+
 /** The language of the band's own words. */
 export type Lang = 'ru' | 'en'
 
@@ -16,6 +19,7 @@ declare module 'claude-code' {
       original: Original
       clarify: Clarify
       lang: Lang
+      unplaced: Unplaced
     }
   }
 }
