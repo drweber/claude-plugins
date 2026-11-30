@@ -134,43 +134,47 @@ function words(l: Lang | undefined) {
 }
 
 // The model's first reply: questions to ask, or the rewritten prompt. A reply
-// that is not the JSON asked for is taken as the prompt itself.
-export function parseFirst(text: string): { questions: Question[] } | { prompt: string } {
+// that is not the JSON asked for is taken as the prompt itself; that JSON
+// with neither usable questions nor a prompt is null, never the prompt.
+export function parseFirst(text: string): { questions: Question[] } | { prompt: string } | null {
   const start = text.indexOf('{')
   const end = text.lastIndexOf('}')
 
-  if (start !== -1 && end > start) {
-    try {
-      const v = JSON.parse(text.slice(start, end + 1)) as {
-        questions?: { q?: unknown; options?: unknown }[]
-        prompt?: unknown
-      }
+  if (start === -1 || end <= start) {
+    return { prompt: text.trim() }
+  }
 
-      if (Array.isArray(v.questions)) {
-        const questions = v.questions
-          .filter(one => typeof one.q === 'string' && one.q.trim().length > 0)
-          .slice(0, MAX_QUESTIONS)
-          .map(one => ({
-            q: String(one.q).trim(),
-            options: Array.isArray(one.options)
-              ? one.options.filter((o): o is string => typeof o === 'string').slice(0, 4)
-              : [],
-          }))
+  let v: { questions?: ({ q?: unknown; options?: unknown } | null)[]; prompt?: unknown }
 
-        if (questions.length > 0) {
-          return { questions }
-        }
-      }
+  try {
+    v = JSON.parse(text.slice(start, end + 1)) as typeof v
+  } catch {
+    // not JSON: the reply is the prompt
+    return { prompt: text.trim() }
+  }
 
-      if (typeof v.prompt === 'string' && v.prompt.trim().length > 0) {
-        return { prompt: v.prompt.trim() }
-      }
-    } catch {
-      // not JSON: the reply is the prompt
+  if (Array.isArray(v.questions)) {
+    const questions = v.questions
+      .filter((one): one is { q: string; options?: unknown } => typeof one?.q === 'string' && one.q.trim().length > 0)
+      .slice(0, MAX_QUESTIONS)
+      .map(one => ({
+        q: one.q.trim(),
+        options: Array.isArray(one.options)
+          ? one.options.filter((o): o is string => typeof o === 'string').slice(0, 4)
+          : [],
+      }))
+
+    if (questions.length > 0) {
+      return { questions }
     }
   }
 
-  return { prompt: text.trim() }
+  if (typeof v.prompt === 'string' && v.prompt.trim().length > 0) {
+    return { prompt: v.prompt.trim() }
+  }
+
+  // The shape asked for, but empty: not a prompt. Other JSON is part of a plain-text prompt.
+  return 'questions' in v || 'prompt' in v ? null : { prompt: text.trim() }
 }
 
 // Asks the model, either for questions or (with answers) for the prompt.
@@ -219,6 +223,10 @@ async function start($: EngineInterface, draft: string): Promise<Outcome> {
     }
 
     const first = parseFirst(r.text)
+
+    if (first === null) {
+      return { kind: 'failed', reason: 'empty reply' }
+    }
 
     if ('questions' in first) {
       typed = first.questions.map(() => '')

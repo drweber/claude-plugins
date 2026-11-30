@@ -3,6 +3,8 @@
 ## 0.2.1 (2026-11-30)
 
 - ↩ Restore draft keeps the saved draft and its button when the prompt box does not take the text, and says so, instead of losing the draft.
+- A model reply in the asked-for JSON shape but with no questions and no prompt no longer
+  replaces the draft with JSON: the draft stays and Prompt-master says it did not work.
 
 ## 0.2.0 (2026-11-30)
 

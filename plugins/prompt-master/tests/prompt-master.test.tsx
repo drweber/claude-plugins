@@ -167,6 +167,39 @@ test('the first reply is read as questions or as the prompt', () => {
   expect(parseFirst('Просто текст')).toEqual({ prompt: 'Просто текст' })
 })
 
+test('a JSON reply with no questions and no prompt is not taken as the prompt', () => {
+  expect(parseFirst('{"questions":[]}')).toBeNull()
+  expect(parseFirst('{"questions":[{"q":"","options":["a"]}]}')).toBeNull()
+  expect(parseFirst('{"questions":[null]}')).toBeNull()
+  expect(parseFirst('{"prompt":""}')).toBeNull()
+  // JSON that is part of a plain prompt stays in it.
+  expect(parseFirst('POST {"name":"x"} to /users')).toEqual({ prompt: 'POST {"name":"x"} to /users' })
+})
+
+test('/prompt-master leaves the draft when the reply has no questions and no prompt', async ($, on) => {
+  let box = 'черновик'
+  on('command.register', () => ({ value: { command: 'prompt-master' } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('prompt.fill', (_, e) => {
+    box = e.text
+
+    return { isFilled: true }
+  })
+  on('model.complete', () => ({
+    value: {
+      isAnswered: true,
+      text: '{"questions":[]}',
+      usage: { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
+    },
+  }))
+
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const r = await $.command.run({ command: 'prompt-master', args: 'черновик', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 } })
+
+  expect(box).toBe('черновик')
+  expect(r.text).toContain('не получилось')
+})
+
 test('a vague draft gets questions, and the answers go into the rewrite', async ($, on) => {
   let box = 'модулятор де модулятор'
   const asked: string[] = []
