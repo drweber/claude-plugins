@@ -159,6 +159,53 @@ test('the draft language comes from its letters', () => {
   expect(languageOf('write a test')).toBe('the same language as the draft')
 })
 
+test('a Cyrillic quote in an English draft does not make it Russian', () => {
+  const draft = "Fix the 'Сохранить' button on the settings page so it saves the form"
+
+  expect(languageOf(draft)).toBe('the same language as the draft')
+  expect(uiLangOf(draft)).toBe('en')
+  expect(languageOf('Исправь функцию getUserById в src/api/users.ts')).toBe('Russian')
+  expect(languageOf('Объясни, что делает `const x = useMemo(() => compute(a, b), [a, b])`')).toBe('Russian')
+})
+
+test('other Cyrillic languages are not labelled Russian', () => {
+  expect(languageOf('Напиши скрипт, който прави резервно копие на базата всяка нощ')).not.toBe('Russian')
+  expect(languageOf('Напиши скрипта за бекап на базата във всяка папка')).not.toBe('Russian')
+  expect(languageOf('Напиши скрипту која прави резервну копију базе сваке ноћи')).not.toBe('Russian')
+  expect(languageOf('Әр түнде дерекқордың сақтық көшірмесін жасайтын скрипт жаз')).not.toBe('Russian')
+  expect(uiLangOf('Напиши скрипт, който прави резервно копие на базата всяка нощ')).toBe('en')
+})
+
+test('an English draft quoting a Russian label is not rewritten in Russian', async ($, on) => {
+  const asked: string[] = []
+  on('command.register', () => ({ value: { command: 'prompt-master' } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('prompt.fill', () => ({ isFilled: true }))
+  on('model.complete', (_, e) => {
+    asked.push(e.prompt)
+
+    return {
+      value: {
+        isAnswered: true,
+        text: '{"prompt":"ok"}',
+        usage: { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
+      },
+    }
+  })
+
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await $.command.run({
+    command: 'prompt-master',
+    args: "Fix the 'Сохранить' button on the settings page so it saves the form",
+    origin: { kind: 'composer' },
+    presentation: { isFullscreen: false, columns: 80 },
+  })
+
+  expect(asked.length).toBe(1)
+  expect(asked[0]).not.toContain('Write in Russian.')
+  expect(asked[0]).toContain('Write in the same language as the draft.')
+})
+
 test('the first reply is read as questions or as the prompt', () => {
   expect(parseFirst('{"questions":[{"q":"Что именно?","options":["Модем","Код"]}]}')).toEqual({
     questions: [{ q: 'Что именно?', options: ['Модем', 'Код'] }],

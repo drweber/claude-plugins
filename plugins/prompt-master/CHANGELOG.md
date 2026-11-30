@@ -5,6 +5,8 @@
 - ↩ Restore draft keeps the saved draft and its button when the prompt box does not take the text, and says so, instead of losing the draft.
 - A model reply in the asked-for JSON shape but with no questions and no prompt no longer
   replaces the draft with JSON: the draft stays and Prompt-master says it did not work.
+- An English draft that quotes a Cyrillic label, error or name is no longer rewritten in Russian with a Russian band: a language is named only when most of the draft's words are Cyrillic.
+- Bulgarian, Serbian, Macedonian, Kazakh and other Cyrillic drafts are no longer labelled Russian; the model keeps the draft's own language.
 
 ## 0.2.0 (2026-11-30)
 

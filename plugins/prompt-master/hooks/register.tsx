@@ -51,10 +51,30 @@ let run = 0
 // keystroke does not redraw the band.
 let typed: string[] = []
 
+// Letters of Cyrillic alphabets other than Russian, Ukrainian and Belarusian:
+// Serbian, Macedonian, Kazakh, Kyrgyz, Tatar, Tajik, Uzbek, Mongolian and others.
+const OTHER_CYRILLIC = /[ђјљњћџѓќѕәғқңөұүһҗҷҳӣӯӑӗҫӳЂЈЉЊЋЏЃЌЅӘҒҚҢӨҰҮҺҖҶҲӢӮӐӖҪӲ]/
+// Bulgarian has no letters of its own: its ъ before a consonant (Russian ъ comes
+// only before е, ё, ю, я) and its most common words give it away.
+const BULGARIAN =
+  /ъ(?![еёюя])|(?<![а-яё])(който|която|което|които|това|ще|със|във|защото|трябва|нещо)(?![а-яё])/iu
+
 // The draft's language by its letters, so the model does not have to guess
-// (a short Cyrillic draft could pass for Ukrainian). Cyrillic with none of
-// the Ukrainian or Belarusian letters is Russian.
+// (a short Cyrillic draft could pass for Ukrainian). A language is named only
+// when most words are Cyrillic, so an English draft that quotes a Cyrillic
+// label stays English. Cyrillic with none of the Ukrainian, Belarusian,
+// Bulgarian or other alphabets' marks is Russian.
 export function languageOf(draft: string): string {
+  const same = 'the same language as the draft'
+  // Code says nothing about the language of the prose around it.
+  const words = draft.replace(/```[\s\S]*?```|`[^`]*`/g, ' ').split(/\s+/)
+  const cyrillic = words.filter(w => /\p{Script=Cyrillic}/u.test(w)).length
+  const latin = words.filter(w => /\p{Script=Latin}/u.test(w) && !/\p{Script=Cyrillic}/u.test(w)).length
+
+  if (cyrillic <= latin || OTHER_CYRILLIC.test(draft)) {
+    return same
+  }
+
   if (/[іїєґІЇЄҐ]/.test(draft) && !/[ыэъёЫЭЪЁ]/.test(draft)) {
     return 'Ukrainian'
   }
@@ -63,11 +83,11 @@ export function languageOf(draft: string): string {
     return 'Belarusian'
   }
 
-  if (/[а-яёА-ЯЁ]/.test(draft)) {
-    return 'Russian'
+  if (BULGARIAN.test(draft)) {
+    return same
   }
 
-  return 'the same language as the draft'
+  return 'Russian'
 }
 
 // The band's own words. A Russian draft gets a Russian band, any other an English one;
