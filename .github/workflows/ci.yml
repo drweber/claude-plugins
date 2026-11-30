@@ -22,7 +22,7 @@ jobs:
     name: repo checks
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -56,7 +56,7 @@ jobs:
         claude-code: ["2.1.326", "latest"]
     continue-on-error: ${{ matrix.claude-code == 'latest' }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       - uses: actions/setup-node@v7
         with:
