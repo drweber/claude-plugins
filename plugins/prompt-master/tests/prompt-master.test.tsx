@@ -142,7 +142,7 @@ test('restore keeps the saved draft when the prompt box refuses it', async ($, o
   await ui.press({ key: 'restore' })
 
   expect(box).toBe('Напиши bash-скрипт для бэкапа')
-  expect(toasts[toasts.length - 1]).toBe('Prompt-master: поле ввода не приняло текст')
+  expect(toasts[toasts.length - 1]).toBe('Prompt-master: поле ввода не приняло черновик. Он сохранён — нажми ↩ Вернуть черновик, чтобы попробовать ещё раз')
   expect(await ui.find({ type: 'Button', key: 'restore' })).toBeDefined()
 
   // Once the box takes it, the draft comes back.
@@ -155,8 +155,15 @@ test('restore keeps the saved draft when the prompt box refuses it', async ($, o
 test('the draft language comes from its letters', () => {
   expect(languageOf('напиши тест')).toBe('Russian')
   expect(languageOf('сделай мне скрипт')).toBe('Russian')
+  expect(languageOf('создай объект')).toBe('Russian')
   expect(languageOf('зроби мені скрипт, будь ласка, і перевір')).toBe('Ukrainian')
+  expect(languageOf('зрабі тэст і праверка')).toBe('Belarusian')
   expect(languageOf('write a test')).toBe('the same language as the draft')
+  // Other Cyrillic languages are left to the model, not forced into Russian.
+  expect(languageOf('напиши тест за функцията')).toBe('the same language as the draft')
+  expect(languageOf('напиши тест за функцију')).toBe('the same language as the draft')
+  expect(languageOf('функцияға тест жаз')).toBe('the same language as the draft')
+  expect(languageOf('това трябва да работи')).toBe('the same language as the draft')
 })
 
 test('a Cyrillic quote in an English draft does not make it Russian', () => {
@@ -166,14 +173,6 @@ test('a Cyrillic quote in an English draft does not make it Russian', () => {
   expect(uiLangOf(draft)).toBe('en')
   expect(languageOf('Исправь функцию getUserById в src/api/users.ts')).toBe('Russian')
   expect(languageOf('Объясни, что делает `const x = useMemo(() => compute(a, b), [a, b])`')).toBe('Russian')
-})
-
-test('other Cyrillic languages are not labelled Russian', () => {
-  expect(languageOf('Напиши скрипт, който прави резервно копие на базата всяка нощ')).not.toBe('Russian')
-  expect(languageOf('Напиши скрипта за бекап на базата във всяка папка')).not.toBe('Russian')
-  expect(languageOf('Напиши скрипту која прави резервну копију базе сваке ноћи')).not.toBe('Russian')
-  expect(languageOf('Әр түнде дерекқордың сақтық көшірмесін жасайтын скрипт жаз')).not.toBe('Russian')
-  expect(uiLangOf('Напиши скрипт, който прави резервно копие на базата всяка нощ')).toBe('en')
 })
 
 test('an English draft quoting a Russian label is not rewritten in Russian', async ($, on) => {
@@ -212,39 +211,14 @@ test('the first reply is read as questions or as the prompt', () => {
   })
   expect(parseFirst('{"prompt":"Сделай X"}')).toEqual({ prompt: 'Сделай X' })
   expect(parseFirst('Просто текст')).toEqual({ prompt: 'Просто текст' })
-})
-
-test('a JSON reply with no questions and no prompt is not taken as the prompt', () => {
-  expect(parseFirst('{"questions":[]}')).toBeNull()
-  expect(parseFirst('{"questions":[{"q":"","options":["a"]}]}')).toBeNull()
-  expect(parseFirst('{"questions":[null]}')).toBeNull()
-  expect(parseFirst('{"prompt":""}')).toBeNull()
-  // JSON that is part of a plain prompt stays in it.
-  expect(parseFirst('POST {"name":"x"} to /users')).toEqual({ prompt: 'POST {"name":"x"} to /users' })
-})
-
-test('/prompt-master leaves the draft when the reply has no questions and no prompt', async ($, on) => {
-  let box = 'черновик'
-  on('command.register', () => ({ value: { command: 'prompt-master' } }))
-  on('session.start', (_, e) => ({ cwd: e.cwd }))
-  on('prompt.fill', (_, e) => {
-    box = e.text
-
-    return { isFilled: true }
-  })
-  on('model.complete', () => ({
-    value: {
-      isAnswered: true,
-      text: '{"questions":[]}',
-      usage: { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
-    },
-  }))
-
-  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
-  const r = await $.command.run({ command: 'prompt-master', args: 'черновик', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 } })
-
-  expect(box).toBe('черновик')
-  expect(r.text).toContain('не получилось')
+  // A trailing note with braces doesn't break the JSON before it.
+  expect(parseFirst('{"prompt":"Do X with {y}"} Note: {x}')).toEqual({ prompt: 'Do X with {y}' })
+  // Plain text with code braces is the prompt.
+  expect(parseFirst('Write f() { return 1 } in Go')).toEqual({ prompt: 'Write f() { return 1 } in Go' })
+  // JSON without a usable shape never becomes the prompt.
+  expect(parseFirst('{"questions": []}')).toEqual({ error: 'unusable reply' })
+  expect(parseFirst('{"prompt": ""}')).toEqual({ error: 'unusable reply' })
+  expect(parseFirst('{"questions": [')).toEqual({ error: 'unusable reply' })
 })
 
 test('a vague draft gets questions, and the answers go into the rewrite', async ($, on) => {
@@ -403,5 +377,93 @@ test('an English draft gets an English band, a Russian one a Russian band', asyn
 
   await ui.press({ key: 'cancel' })
   expect(toasts).toEqual(['Prompt-master: cancelled, the draft is untouched'])
+  await ui.unmount()
+})
+
+test('an unusable JSON reply leaves the draft alone', async ($, on) => {
+  let box = 'напиши тест'
+  const toasts: string[] = []
+  on('prompt.read', () => ({ value: { text: box, cursor: box.length } }))
+  on('prompt.fill', (_, e) => {
+    box = e.text
+
+    return { isFilled: true }
+  })
+  on('model.complete', () => ({ value: { isAnswered: true, text: '{"questions": []}', usage: USAGE } }))
+  on('ui.toast', (_, e) => {
+    toasts.push(e.text)
+
+    return { value: undefined }
+  })
+
+  const ui = await $.ui.mount(BAND)
+  await ui.press({ key: 'rewrite' })
+
+  expect(box).toBe('напиши тест')
+  expect(toasts).toEqual(['Prompt-master: не получилось (модель не прислала годного ответа)'])
+  await ui.unmount()
+})
+
+test('a rewrite the box refuses can be inserted again', async ($, on) => {
+  let box = 'напиши тест'
+  let accept = false
+  on('prompt.read', () => ({ value: { text: box, cursor: box.length } }))
+  on('prompt.fill', (_, e) => {
+    if (!accept) {
+      return { isFilled: false }
+    }
+
+    box = e.text
+
+    return { isFilled: true }
+  })
+  on('model.complete', () => ({ value: { isAnswered: true, text: '{"prompt":"Сильный промпт"}', usage: USAGE } }))
+  on('ui.toast', () => ({ value: undefined }))
+
+  const ui = await $.ui.mount(BAND)
+  await ui.press({ key: 'rewrite' })
+
+  expect(box).toBe('напиши тест')
+  expect(await ui.find({ type: 'Button', key: 'insert' })).toBeDefined()
+
+  accept = true
+  await ui.press({ key: 'insert' })
+
+  expect(box).toBe('Сильный промпт')
+  expect(await ui.find({ type: 'Button', key: 'insert' })).toBeUndefined()
+  expect(await ui.find({ type: 'Button', key: 'restore' })).toBeDefined()
+  await ui.unmount()
+})
+
+test('a cleared typed answer is not sent', async ($, on) => {
+  let box = 'модулятор'
+  const asked: string[] = []
+  const replies = [
+    JSON.stringify({ questions: [{ q: 'Какой сигнал?', options: ['AM', 'FM'] }, { q: 'Язык?', options: ['Python'] }] }),
+    'Готово',
+  ]
+  on('prompt.read', () => ({ value: { text: box, cursor: box.length } }))
+  on('prompt.fill', (_, e) => {
+    box = e.text
+
+    return { isFilled: true }
+  })
+  on('model.complete', (_, e) => {
+    asked.push(e.prompt)
+
+    return { value: { isAnswered: true, text: replies[asked.length - 1] ?? '', usage: USAGE } }
+  })
+  on('ui.toast', () => ({ value: undefined }))
+
+  const ui = await $.ui.mount(BAND)
+  await ui.press({ key: 'rewrite' })
+
+  await ui.input({ key: 'a0', text: 'SSB', kind: 'change' })
+  await ui.press({ key: 'next' })
+  await ui.press({ key: 'back' })
+  await ui.input({ key: 'a0', text: '', kind: 'change' })
+  await ui.press({ key: 'write' })
+
+  expect(asked[1]).toContain('Q: Какой сигнал?\nA: (no answer)')
   await ui.unmount()
 })

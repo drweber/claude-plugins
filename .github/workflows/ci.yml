@@ -15,14 +15,16 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # Only pull requests: every push to main must finish, or the release that
+  # waits for it would skip that commit's version.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   repo:
     name: repo checks
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -37,7 +39,12 @@ jobs:
           if [ "$EVENT" = "pull_request" ]; then
             base="origin/$PR_BASE"
           elif [ "$EVENT" = "push" ] && [ -n "$BEFORE" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ]; then
-            base="$BEFORE"
+            # After a force-push the old tip may be gone: check without a base then.
+            if git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
+              base="$BEFORE"
+            else
+              echo "::warning::$BEFORE is not in this checkout (force-push?): checking without --base"
+            fi
           fi
           if [ -n "$base" ]; then
             python3 scripts/plugins.py check --base "$base"
@@ -56,9 +63,9 @@ jobs:
         claude-code: ["2.1.326", "latest"]
     continue-on-error: ${{ matrix.claude-code == 'latest' }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
 

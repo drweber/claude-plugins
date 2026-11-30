@@ -1,13 +1,15 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { Clarify, Lang, Original, Question } from '../types'
+import type { Clarify, Lang, Original, Question, Unplaced } from '../types'
 
 const isBusy = atom({ plugin: 'prompt-master', key: 'isBusy' } as const, false)
 const original = atom({ plugin: 'prompt-master', key: 'original' } as const, null as Original)
 const clarify = atom({ plugin: 'prompt-master', key: 'clarify' } as const, null as Clarify)
 // The language of the band's own words: the last draft's, English until then.
 const lang = atom({ plugin: 'prompt-master', key: 'lang' } as const, 'en' as Lang)
+// A rewrite the prompt box refused, kept so the person can insert it again.
+const unplaced = atom({ plugin: 'prompt-master', key: 'unplaced' } as const, null as Unplaced)
 
 const MODEL = 'sonnet'
 const MAX_QUESTIONS = 3
@@ -48,43 +50,43 @@ let stop: AbortController | null = null
 // Bumped by a cancel: a reply that comes back for an older run is dropped.
 let run = 0
 // What the person typed into each answer field: kept out of the state so a
-// keystroke does not redraw the band.
-let typed: string[] = []
+// keystroke does not redraw the band. `undefined`: the field was not touched,
+// the saved answer stands; '' means the person cleared it.
+let typed: (string | undefined)[] = []
 
-// Letters of Cyrillic alphabets other than Russian, Ukrainian and Belarusian:
-// Serbian, Macedonian, Kazakh, Kyrgyz, Tatar, Tajik, Uzbek, Mongolian and others.
-const OTHER_CYRILLIC = /[ђјљњћџѓќѕәғқңөұүһҗҷҳӣӯӑӗҫӳЂЈЉЊЋЏЃЌЅӘҒҚҢӨҰҮҺҖҶҲӢӮӐӖҪӲ]/
-// Bulgarian has no letters of its own: its ъ before a consonant (Russian ъ comes
-// only before е, ё, ю, я) and its most common words give it away.
-const BULGARIAN =
-  /ъ(?![еёюя])|(?<![а-яё])(който|която|което|които|това|ще|със|във|защото|трябва|нещо)(?![а-яё])/iu
+const SAME = 'the same language as the draft'
+// Letters of Cyrillic alphabets other than Russian, Ukrainian and Belarusian
+// (Serbian, Macedonian, Kazakh, Kyrgyz, Mongolian, Tatar, Bashkir...).
+const OTHER_CYRILLIC = /[ђјљњћџѓќѕәғқңөұүһҗҙҫӣӯӑӗҷҳҡЂЈЉЊЋЏЃЌЅӘҒҚҢӨҰҮҺҖҘҪӢӮӐӖҶҲҠ]/u
+// Bulgarian has no letters of its own: its common words, the article ending
+// "-ията", and ъ used as a vowel (Russian puts ъ only before е, ё, ю, я).
+const BULGARIAN = /(?<!\p{L})(със|във|това|този|който|която|което|които|трябва|ще|също|защото)(?!\p{L})|\p{L}ията(?!\p{L})|ъ(?![еёюяЕЁЮЯ])/iu
 
 // The draft's language by its letters, so the model does not have to guess
 // (a short Cyrillic draft could pass for Ukrainian). A language is named only
 // when most words are Cyrillic, so an English draft that quotes a Cyrillic
-// label stays English. Cyrillic with none of the Ukrainian, Belarusian,
-// Bulgarian or other alphabets' marks is Russian.
+// label stays English. Cyrillic that shows no sign of another language is
+// taken as Russian; a draft in another Cyrillic language is left to the model.
 export function languageOf(draft: string): string {
-  const same = 'the same language as the draft'
+  if (!/[а-яёА-ЯЁ]/.test(draft) || OTHER_CYRILLIC.test(draft) || BULGARIAN.test(draft)) {
+    return SAME
+  }
+
   // Code says nothing about the language of the prose around it.
   const words = draft.replace(/```[\s\S]*?```|`[^`]*`/g, ' ').split(/\s+/)
   const cyrillic = words.filter(w => /\p{Script=Cyrillic}/u.test(w)).length
   const latin = words.filter(w => /\p{Script=Latin}/u.test(w) && !/\p{Script=Cyrillic}/u.test(w)).length
 
-  if (cyrillic <= latin || OTHER_CYRILLIC.test(draft)) {
-    return same
+  if (cyrillic <= latin) {
+    return SAME
   }
 
-  if (/[іїєґІЇЄҐ]/.test(draft) && !/[ыэъёЫЭЪЁ]/.test(draft)) {
-    return 'Ukrainian'
-  }
-
-  if (/[ўЎ]/.test(draft)) {
+  if (/[ўЎ]/.test(draft) || (/[іІ]/.test(draft) && /[ыэёЫЭЁ]/.test(draft))) {
     return 'Belarusian'
   }
 
-  if (BULGARIAN.test(draft)) {
-    return same
+  if (/[іїєґІЇЄҐ]/.test(draft)) {
+    return 'Ukrainian'
   }
 
   return 'Russian'
@@ -98,7 +100,11 @@ const TEXT = {
     cancel: '✕ Cancel',
     cancelled: 'Prompt-master: cancelled, the draft is untouched',
     filled: 'Prompt rewritten: check it and send',
-    notFilled: 'Prompt-master: the prompt box did not take the text',
+    notFilled: 'Prompt-master: the prompt box did not take the text. Press ↪ Insert rewrite to try again',
+    notRestored: 'Prompt-master: the prompt box did not take the draft. It is still saved: press ↩ Restore draft to try again',
+    insert: '↪ Insert rewrite',
+    drop: '✕ Discard rewrite',
+    badReply: 'the model sent no usable reply',
     failed: (reason: string) => `Prompt-master: that did not work (${reason})`,
     empty: 'Nothing in the prompt box. Type a draft first, or use /prompt-master <draft>',
     question: (i: number, n: number) => `✨ Prompt-master · question ${i} of ${n}`,
@@ -122,7 +128,11 @@ const TEXT = {
     cancel: '✕ Отмена',
     cancelled: 'Prompt-master: отменено, черновик не тронут',
     filled: 'Промпт переписан — проверь и отправь',
-    notFilled: 'Prompt-master: поле ввода не приняло текст',
+    notFilled: 'Prompt-master: поле ввода не приняло текст. Нажми ↪ Вставить промпт, чтобы попробовать ещё раз',
+    notRestored: 'Prompt-master: поле ввода не приняло черновик. Он сохранён — нажми ↩ Вернуть черновик, чтобы попробовать ещё раз',
+    insert: '↪ Вставить промпт',
+    drop: '✕ Выбросить промпт',
+    badReply: 'модель не прислала годного ответа',
     failed: (reason: string) => `Prompt-master: не получилось (${reason})`,
     empty: 'Не вижу текста в поле ввода. Напиши черновик или используй /prompt-master <черновик>',
     question: (i: number, n: number) => `✨ Prompt-master · вопрос ${i} из ${n}`,
@@ -153,52 +163,95 @@ function words(l: Lang | undefined) {
   return l === 'ru' ? TEXT.ru : TEXT.en
 }
 
-// The model's first reply: questions to ask, or the rewritten prompt. A reply
-// that is not the JSON asked for is taken as the prompt itself; that JSON
-// with neither usable questions nor a prompt is null, never the prompt.
-export function parseFirst(text: string): { questions: Question[] } | { prompt: string } | null {
-  const start = text.indexOf('{')
-  const end = text.lastIndexOf('}')
+// Each balanced {...} in the text, in order, skipping braces inside JSON strings.
+function objectsIn(text: string): string[] {
+  const found: string[] = []
 
-  if (start === -1 || end <= start) {
-    return { prompt: text.trim() }
-  }
+  for (let from = text.indexOf('{'); from !== -1; from = text.indexOf('{', from + 1)) {
+    let depth = 0
+    let inString = false
 
-  let v: { questions?: ({ q?: unknown; options?: unknown } | null)[]; prompt?: unknown }
+    for (let i = from; i < text.length; i += 1) {
+      const ch = text[i]
 
-  try {
-    v = JSON.parse(text.slice(start, end + 1)) as typeof v
-  } catch {
-    // not JSON: the reply is the prompt
-    return { prompt: text.trim() }
-  }
+      if (inString) {
+        if (ch === '\\') {
+          i += 1
+        } else if (ch === '"') {
+          inString = false
+        }
+      } else if (ch === '"') {
+        inString = true
+      } else if (ch === '{') {
+        depth += 1
+      } else if (ch === '}') {
+        depth -= 1
 
-  if (Array.isArray(v.questions)) {
-    const questions = v.questions
-      .filter((one): one is { q: string; options?: unknown } => typeof one?.q === 'string' && one.q.trim().length > 0)
-      .slice(0, MAX_QUESTIONS)
-      .map(one => ({
-        q: one.q.trim(),
-        options: Array.isArray(one.options)
-          ? one.options.filter((o): o is string => typeof o === 'string').slice(0, 4)
-          : [],
-      }))
-
-    if (questions.length > 0) {
-      return { questions }
+        if (depth === 0) {
+          found.push(text.slice(from, i + 1))
+          break
+        }
+      }
     }
   }
 
-  if (typeof v.prompt === 'string' && v.prompt.trim().length > 0) {
-    return { prompt: v.prompt.trim() }
+  return found
+}
+
+// The model's first reply: questions to ask, or the rewritten prompt. The
+// first JSON object with a `questions` or `prompt` key is the answer; plain
+// text is taken as the prompt itself; JSON without a usable shape is an error,
+// never text for the prompt box.
+export function parseFirst(text: string): { questions: Question[] } | { prompt: string } | { error: string } {
+  for (const candidate of objectsIn(text)) {
+    let v: { questions?: unknown; prompt?: unknown }
+
+    try {
+      v = JSON.parse(candidate) as { questions?: unknown; prompt?: unknown }
+    } catch {
+      continue
+    }
+
+    if (v === null || typeof v !== 'object' || !('questions' in v || 'prompt' in v)) {
+      continue
+    }
+
+    if (Array.isArray(v.questions)) {
+      const questions = (v.questions as { q?: unknown; options?: unknown }[])
+        .filter(one => one !== null && typeof one === 'object' && typeof one.q === 'string' && one.q.trim().length > 0)
+        .slice(0, MAX_QUESTIONS)
+        .map(one => ({
+          q: String(one.q).trim(),
+          options: Array.isArray(one.options)
+            ? one.options.filter((o): o is string => typeof o === 'string').slice(0, 4)
+            : [],
+        }))
+
+      if (questions.length > 0) {
+        return { questions }
+      }
+    }
+
+    if (typeof v.prompt === 'string' && v.prompt.trim().length > 0) {
+      return { prompt: v.prompt.trim() }
+    }
+
+    return { error: 'unusable reply' }
   }
 
-  // The shape asked for, but empty: not a prompt. Other JSON is part of a plain-text prompt.
-  return 'questions' in v || 'prompt' in v ? null : { prompt: text.trim() }
+  const plain = text.trim()
+
+  if (plain.length === 0 || plain.startsWith('{') || plain.startsWith('```')) {
+    return { error: 'unusable reply' }
+  }
+
+  return { prompt: plain }
 }
 
 // Asks the model, either for questions or (with answers) for the prompt.
 async function complete($: EngineInterface, system: string, prompt: string) {
+  // A call still running for an earlier run is dropped anyway: stop paying for it.
+  stop?.abort()
   stop = new AbortController()
 
   return $.model.complete(
@@ -212,10 +265,13 @@ async function place($: EngineInterface, draft: string, text: string): Promise<O
   const filled = await $.prompt.fill({ text, mode: 'replace' })
 
   if (!filled.isFilled) {
+    await update($, unplaced, () => ({ draft, text }))
+
     return { kind: 'not-filled', text }
   }
 
   await update($, original, () => draft)
+  await update($, unplaced, () => null)
 
   return { kind: 'filled' }
 }
@@ -225,6 +281,7 @@ async function start($: EngineInterface, draft: string): Promise<Outcome> {
   const mine = ++run
   await update($, lang, () => uiLangOf(draft))
   await update($, clarify, () => null)
+  await update($, unplaced, () => null)
   await update($, isBusy, () => true)
 
   try {
@@ -244,12 +301,12 @@ async function start($: EngineInterface, draft: string): Promise<Outcome> {
 
     const first = parseFirst(r.text)
 
-    if (first === null) {
-      return { kind: 'failed', reason: 'empty reply' }
+    if ('error' in first) {
+      return { kind: 'failed', reason: words(uiLangOf(draft)).badReply }
     }
 
     if ('questions' in first) {
-      typed = first.questions.map(() => '')
+      typed = []
       await update($, clarify, () => ({
         draft,
         questions: first.questions,
@@ -282,8 +339,8 @@ async function finish($: EngineInterface): Promise<Outcome> {
 
   const qa = c.questions
     .map((one, i) => {
-      const own = (typed[i] ?? '').trim()
-      const answer = own.length > 0 ? own : (c.answers[i] ?? '').trim()
+      const own = typed[i]
+      const answer = (own !== undefined ? own : (c.answers[i] ?? '')).trim()
 
       return `Q: ${one.q}\nA: ${answer.length > 0 ? answer : '(no answer)'}`
     })
@@ -308,7 +365,8 @@ async function finish($: EngineInterface): Promise<Outcome> {
 
     const out = await place($, c.draft, r.text.trim())
 
-    if (out.kind === 'filled') {
+    // A refused rewrite is kept in `unplaced`, so the questions can go.
+    if (out.kind === 'filled' || out.kind === 'not-filled') {
       await update($, clarify, () => null)
     }
 
@@ -393,6 +451,7 @@ export const register: Register = on => {
     const busy = await read($, isBusy)
     const before = await read($, original)
     const asking = await read($, clarify)
+    const refused = await read($, unplaced)
     const t = words(await read($, lang))
     const { Box, Button, Input, Text } = $.ui.resolve(e)
 
@@ -419,7 +478,7 @@ export const register: Register = on => {
 
       // A box that did not take the draft keeps it saved, with the button.
       if (!filled.isFilled) {
-        $.ui.toast(t.notFilled)
+        $.ui.toast(t.notRestored)
         return
       }
 
@@ -433,7 +492,7 @@ export const register: Register = on => {
           return c
         }
 
-        const answers = c.answers.map((a, j) => ((typed[j] ?? '').trim().length > 0 ? (typed[j] ?? '') : a))
+        const answers = c.answers.map((a, j) => typed[j] ?? a)
 
         return { ...c, answers, step: Math.max(0, Math.min(step, c.questions.length - 1)) }
       })
@@ -497,7 +556,9 @@ export const register: Register = on => {
             submitLabel={isLast ? t.done : t.next}
             autoFocus
             onInput={value => {
-              typed[i] = value
+              // Emptying a field that showed a typed answer clears it; emptying
+              // an empty field leaves a picked option in place.
+              typed[i] = value.length > 0 ? value : isCustom ? '' : undefined
             }}
             onSubmit={value => {
               void pick(i, value, isLast)
@@ -518,9 +579,32 @@ export const register: Register = on => {
       )
     }
 
+    const insert = async () => {
+      const kept = await read($, unplaced)
+
+      if (kept === null) {
+        return
+      }
+
+      const filled = await $.prompt.fill({ text: kept.text, mode: 'replace' })
+
+      if (!filled.isFilled) {
+        $.ui.toast(t.notFilled)
+        return
+      }
+
+      await update($, original, () => kept.draft)
+      await update($, unplaced, () => null)
+      $.ui.toast(t.filled)
+    }
+
     return (
       <Box flexDirection="row" flexWrap="wrap" alignItems="center" columnGap={1}>
         <Button key="rewrite" label="✨ Prompt-master" hotkey="p" onPress={press} />
+        {refused !== null ? <Button key="insert" label={t.insert} variant="primary" onPress={insert} /> : null}
+        {refused !== null ? (
+          <Button key="drop" label={t.drop} variant="secondary" onPress={() => update($, unplaced, () => null)} />
+        ) : null}
         {before !== null ? (
           <Button key="restore" label={words(before === null ? undefined : uiLangOf(before)).restore} variant="secondary" onPress={restore} />
         ) : null}
