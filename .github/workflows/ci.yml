@@ -4,13 +4,57 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Weekly, so a new Claude Code release that breaks a plugin shows up even
+  # when nothing here changed.
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  check:
+  repo:
+    name: repo checks
     runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Names, versions, changelogs, README table
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.base_ref }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          base=""
+          if [ "$EVENT" = "pull_request" ]; then
+            base="origin/$PR_BASE"
+          elif [ "$EVENT" = "push" ] && [ -n "$BEFORE" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ]; then
+            base="$BEFORE"
+          fi
+          if [ -n "$base" ]; then
+            python3 scripts/plugins.py check --base "$base"
+          else
+            python3 scripts/plugins.py check
+          fi
+
+  plugins:
+    name: plugins (Claude Code ${{ matrix.claude-code }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # The pinned version gates merges. "latest" warns early about new
+        # releases and doesn't block.
+        claude-code: ["2.1.326", "latest"]
+    continue-on-error: ${{ matrix.claude-code == 'latest' }}
     steps:
       - uses: actions/checkout@v5
 
@@ -18,9 +62,10 @@ jobs:
         with:
           node-version: 22
 
-      # Pinned: validate and test need no login. Bump on purpose, not by accident.
-      - name: Install Claude Code
-        run: npm install -g @anthropic-ai/claude-code@2.1.326
+      - name: Install Claude Code ${{ matrix.claude-code }}
+        run: |
+          npm install -g "@anthropic-ai/claude-code@${{ matrix.claude-code }}"
+          claude --version
 
       - name: Validate the marketplace
         run: claude plugin validate .
@@ -36,3 +81,6 @@ jobs:
             fi
             echo "::endgroup::"
           done
+
+      - name: Install from the marketplace into a clean profile
+        run: scripts/smoke-install.sh

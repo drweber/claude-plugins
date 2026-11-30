@@ -30,13 +30,17 @@ to the prompt box, then **Plugins**, **Add marketplace** with
 `drweber/claude-plugins`, then **Add plugin**.
 
 Update later with `claude plugin update prompt-master@drweber`. Each plugin's
-`CHANGELOG.md` says what changed.
+`CHANGELOG.md` says what changed, and every version has a
+[release](https://github.com/drweber/claude-plugins/releases) tagged
+`<plugin>/v<version>` with the plugin folder as a zip.
 
 ## Repository layout
 
 ```
 .claude-plugin/marketplace.json   the list of plugins
 plugins/<name>/                   one self-contained plugin, with its own version
+scripts/plugins.py                repo checks and release helpers
+scripts/smoke-install.sh          installs every plugin into a throwaway profile
 AGENTS.md                         rules for coding agents (CLAUDE.md points to it)
 CONTRIBUTING.md                   how to report bugs and send changes
 ```

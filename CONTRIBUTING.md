@@ -35,12 +35,19 @@ Security problems go by email, not issues: see [SECURITY.md](SECURITY.md).
 6. Run the checks:
 
    ```bash
+   python3 scripts/plugins.py check --base origin/main
    claude plugin validate .
    claude plugin validate plugins/<name>
    claude plugin test plugins/<name>
+   scripts/smoke-install.sh
    ```
 
-7. Open a pull request using the template. CI runs the same checks.
+7. Open a pull request using the template. CI runs the same checks, against the
+   pinned Claude Code version (required) and the latest one (a warning only).
+
+Releases are automatic: once your pull request with a new version is merged and CI
+passes on `main`, the release workflow tags `<plugin>/v<version>` and publishes a
+GitHub release from the CHANGELOG. See [AGENTS.md](AGENTS.md#releases).
 
 [AGENTS.md](AGENTS.md) has the detailed rules (versions, mod pitfalls, safety).
 They apply to people as well as to agents.

@@ -1,0 +1,55 @@
+name: release
+
+# A plugin is released when main carries a version that has no tag yet:
+# bump the version and the CHANGELOG in a pull request, merge, and once ci
+# passes on main this creates the tag <plugin>/v<version> and a GitHub release
+# with the CHANGELOG section as notes and the plugin folder as a zip.
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          fetch-depth: 0
+
+      - name: Release every plugin version that has no tag yet
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+        run: |
+          set -euo pipefail
+          git fetch --tags --force
+          pending="$(python3 scripts/plugins.py pending)"
+          if [ -z "$pending" ]; then
+            echo "Nothing to release: every plugin version is tagged."
+            exit 0
+          fi
+          while read -r name version; do
+            tag="${name}/v${version}"
+            zip="${name}-${version}.zip"
+            python3 scripts/plugins.py notes "$name" > notes.md
+            git archive --format=zip --prefix="${name}/" -o "$zip" "${SHA}:plugins/${name}"
+            gh release create "$tag" "$zip" \
+              --target "$SHA" \
+              --title "${name} ${version}" \
+              --notes-file notes.md
+            echo "Released ${tag}"
+          done <<<"$pending"

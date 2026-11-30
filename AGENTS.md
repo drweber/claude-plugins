@@ -46,12 +46,17 @@ to tests or docs alone doesn't bump it.
 Run, from the repository root, for the plugin you changed:
 
 ```bash
+python3 scripts/plugins.py check --base origin/main
 claude plugin validate .
 claude plugin validate plugins/<name>
 claude plugin test plugins/<name>
+scripts/smoke-install.sh
 ```
 
-All three must pass. If a check can't run, say so; don't report the change as
+All of them must pass. `plugins.py check` holds names, versions, changelogs and the
+README table together, and with `--base` fails when a plugin changed without a
+version bump. `smoke-install.sh` installs every plugin into a throwaway Claude Code
+profile, as a user would. If a check can't run, say so; don't report the change as
 done.
 
 ## Writing mods
@@ -87,8 +92,21 @@ Plugins run inside other people's Claude Code sessions. So:
 - Commit messages: `<plugin>: <what changed>`, for example
   `prompt-master: add a German UI`. Repository-wide changes use `repo: ...`.
 - Don't push, tag, publish or open pull requests unless the maintainer asks.
-- Release tags are `<plugin>/v<version>`, for example `prompt-master/v0.2.0`, and
-  are made by the maintainer.
+- Never create release tags or GitHub releases by hand. The release workflow makes
+  them (see Releases).
+
+## Releases
+
+A release is a version bump that reaches `main`:
+
+1. In the change, bump `version` in `plugin.json`, add a `## X.Y.Z (YYYY-MM-DD)`
+   section at the top of the plugin's `CHANGELOG.md`, and update the README table.
+2. Merge. Once `ci` passes on `main`, `.github/workflows/release.yml` finds every
+   plugin whose `<plugin>/v<version>` tag doesn't exist yet and creates the tag and a
+   GitHub release: the CHANGELOG section as notes, the plugin folder as a zip.
+3. Users get the new version with `claude plugin update <plugin>@drweber`.
+
+`python3 scripts/plugins.py pending` shows what the next run would release.
 
 ## Language
 
