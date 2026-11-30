@@ -1,0 +1,493 @@
+import { atom, read, update } from 'claude-code'
+import type { EngineInterface, Register } from 'claude-code'
+
+import type { Clarify, Lang, Original, Question } from '../types'
+
+const isBusy = atom({ plugin: 'prompt-master', key: 'isBusy' } as const, false)
+const original = atom({ plugin: 'prompt-master', key: 'original' } as const, null as Original)
+const clarify = atom({ plugin: 'prompt-master', key: 'clarify' } as const, null as Clarify)
+// The language of the band's own words: the last draft's, English until then.
+const lang = atom({ plugin: 'prompt-master', key: 'lang' } as const, 'en' as Lang)
+
+const MODEL = 'sonnet'
+const MAX_QUESTIONS = 3
+
+const RULES = `Rules for the rewritten prompt:
+- Keep the user's intent, scope and every concrete detail (names, paths, numbers, code, links). Never invent facts.
+- Write in the language the request names. Russian and Ukrainian are different languages: never answer a Russian draft in Ukrainian.
+- Make the goal explicit, add the context Claude needs, the constraints, the expected output (format, length, files) and how to tell the task is done.
+- Use short sections or a list only when the task has several parts; a simple ask stays a few sentences.
+- Do not answer or perform the task. No preamble, notes or quotes around it.`
+
+const ASK_SYSTEM = `You are a prompt engineer. The user gives you a rough draft of a prompt they are about to send to Claude, an AI coding and writing assistant. Your job is to turn it into a strong prompt, but first decide whether you understand what they want.
+
+Ask clarifying questions when a rewrite would have to guess: the draft could mean several different things, names a thing without saying what to do with it, or misses the goal, the subject or a requirement that changes the result. A few words with no verb (for example "modulator demodulator") almost always need questions. Do not ask about details a rewrite can simply leave open.
+
+Ask at most ${MAX_QUESTIONS} questions, the most important first. Each question is short and concrete (one line) and comes with 2 to 4 likely answers the user can pick, each at most 3 words, no parentheses. Questions and answers are in the language the request names.
+
+${RULES}
+
+Reply with JSON only, no code fence, in exactly one of these two shapes:
+{"questions": [{"q": "question", "options": ["answer 1", "answer 2"]}]}
+{"prompt": "the rewritten prompt"}`
+
+const WRITE_SYSTEM = `You are a prompt engineer. The user gives you a rough draft of a prompt they are about to send to Claude, an AI coding and writing assistant, with their answers to your clarifying questions. Rewrite the draft into a strong prompt that builds the answers in. Where a question went unanswered and the detail matters, leave a short placeholder in square brackets, e.g. [which file?], instead of guessing.
+
+${RULES}
+
+Output only the rewritten prompt.`
+
+type Outcome =
+  | { kind: 'filled' }
+  | { kind: 'asking'; questions: Question[] }
+  | { kind: 'not-filled'; text: string }
+  | { kind: 'failed'; reason: string }
+  | { kind: 'aborted' }
+
+let stop: AbortController | null = null
+// Bumped by a cancel: a reply that comes back for an older run is dropped.
+let run = 0
+// What the person typed into each answer field: kept out of the state so a
+// keystroke does not redraw the band.
+let typed: string[] = []
+
+// The draft's language by its letters, so the model does not have to guess
+// (a short Cyrillic draft could pass for Ukrainian). Cyrillic with none of
+// the Ukrainian or Belarusian letters is Russian.
+export function languageOf(draft: string): string {
+  if (/[іїєґІЇЄҐ]/.test(draft) && !/[ыэъёЫЭЪЁ]/.test(draft)) {
+    return 'Ukrainian'
+  }
+
+  if (/[ўЎ]/.test(draft)) {
+    return 'Belarusian'
+  }
+
+  if (/[а-яёА-ЯЁ]/.test(draft)) {
+    return 'Russian'
+  }
+
+  return 'the same language as the draft'
+}
+
+// The band's own words. A Russian draft gets a Russian band, any other an English one;
+// the model's questions are always in the draft's language.
+const TEXT = {
+  en: {
+    thinking: '✨ Prompt-master is thinking…',
+    cancel: '✕ Cancel',
+    cancelled: 'Prompt-master: cancelled, the draft is untouched',
+    filled: 'Prompt rewritten: check it and send',
+    notFilled: 'Prompt-master: the prompt box did not take the text',
+    failed: (reason: string) => `Prompt-master: that did not work (${reason})`,
+    empty: 'Nothing in the prompt box. Type a draft first, or use /prompt-master <draft>',
+    question: (i: number, n: number) => `✨ Prompt-master · question ${i} of ${n}`,
+    orOwn: 'or type your own',
+    own: 'your answer',
+    done: 'done',
+    next: 'next',
+    back: '← Back',
+    forward: 'Next →',
+    write: '✨ Rewrite',
+    restore: '↩ Restore draft',
+    usage: 'Usage: /prompt-master <rough draft of a prompt>',
+    cmdFilled: 'The rewritten prompt is in the prompt box: check it and send.',
+    cmdAsking: 'Prompt-master has clarifying questions: answer them in the band above the prompt box.',
+    cmdNotFilled: (text: string) => `Prompt-master (the prompt box did not take the text, copy it):\n\n${text}`,
+    cmdFailed: (reason: string) => `Prompt-master: that did not work (${reason}).`,
+    cmdAborted: 'Prompt-master: cancelled.',
+  },
+  ru: {
+    thinking: '✨ Prompt-master думает…',
+    cancel: '✕ Отмена',
+    cancelled: 'Prompt-master: отменено, черновик не тронут',
+    filled: 'Промпт переписан — проверь и отправь',
+    notFilled: 'Prompt-master: поле ввода не приняло текст',
+    failed: (reason: string) => `Prompt-master: не получилось (${reason})`,
+    empty: 'Не вижу текста в поле ввода. Напиши черновик или используй /prompt-master <черновик>',
+    question: (i: number, n: number) => `✨ Prompt-master · вопрос ${i} из ${n}`,
+    orOwn: 'или свой ответ',
+    own: 'твой ответ',
+    done: 'готово',
+    next: 'далее',
+    back: '← Назад',
+    forward: 'Далее →',
+    write: '✨ Переписать',
+    restore: '↩ Вернуть черновик',
+    usage: 'Использование: /prompt-master <черновик промпта>',
+    cmdFilled: 'Промпт переписан и стоит в поле ввода — проверь и отправь.',
+    cmdAsking: 'Prompt-master задал уточняющие вопросы — ответь в полосе над полем ввода.',
+    cmdNotFilled: (text: string) => `Prompt-master (поле ввода не приняло текст, скопируй):\n\n${text}`,
+    cmdFailed: (reason: string) => `Prompt-master: не получилось (${reason}).`,
+    cmdAborted: 'Prompt-master: отменено.',
+  },
+} as const
+
+// Which words the band uses for a draft.
+export function uiLangOf(draft: string): Lang {
+  return languageOf(draft) === 'Russian' ? 'ru' : 'en'
+}
+
+// Old saved state may hold anything: fall back to English.
+function words(l: Lang | undefined) {
+  return l === 'ru' ? TEXT.ru : TEXT.en
+}
+
+// The model's first reply: questions to ask, or the rewritten prompt. A reply
+// that is not the JSON asked for is taken as the prompt itself.
+export function parseFirst(text: string): { questions: Question[] } | { prompt: string } {
+  const start = text.indexOf('{')
+  const end = text.lastIndexOf('}')
+
+  if (start !== -1 && end > start) {
+    try {
+      const v = JSON.parse(text.slice(start, end + 1)) as {
+        questions?: { q?: unknown; options?: unknown }[]
+        prompt?: unknown
+      }
+
+      if (Array.isArray(v.questions)) {
+        const questions = v.questions
+          .filter(one => typeof one.q === 'string' && one.q.trim().length > 0)
+          .slice(0, MAX_QUESTIONS)
+          .map(one => ({
+            q: String(one.q).trim(),
+            options: Array.isArray(one.options)
+              ? one.options.filter((o): o is string => typeof o === 'string').slice(0, 4)
+              : [],
+          }))
+
+        if (questions.length > 0) {
+          return { questions }
+        }
+      }
+
+      if (typeof v.prompt === 'string' && v.prompt.trim().length > 0) {
+        return { prompt: v.prompt.trim() }
+      }
+    } catch {
+      // not JSON: the reply is the prompt
+    }
+  }
+
+  return { prompt: text.trim() }
+}
+
+// Asks the model, either for questions or (with answers) for the prompt.
+async function complete($: EngineInterface, system: string, prompt: string) {
+  stop = new AbortController()
+
+  return $.model.complete(
+    { model: MODEL, system, prompt, maxTokens: 4000, effort: 'medium', timeoutMs: 120000 },
+    { signal: stop.signal },
+  )
+}
+
+// Puts the rewritten prompt in the box, remembering the draft for "restore".
+async function place($: EngineInterface, draft: string, text: string): Promise<Outcome> {
+  const filled = await $.prompt.fill({ text, mode: 'replace' })
+
+  if (!filled.isFilled) {
+    return { kind: 'not-filled', text }
+  }
+
+  await update($, original, () => draft)
+
+  return { kind: 'filled' }
+}
+
+// Step one: the model asks about the draft, or rewrites it at once when it is clear.
+async function start($: EngineInterface, draft: string): Promise<Outcome> {
+  const mine = ++run
+  await update($, lang, () => uiLangOf(draft))
+  await update($, clarify, () => null)
+  await update($, isBusy, () => true)
+
+  try {
+    const r = await complete(
+      $,
+      ASK_SYSTEM,
+      `Draft prompt:\n<draft>\n${draft}\n</draft>\n\nWrite in ${languageOf(draft)}.`,
+    )
+
+    if (!r.isAnswered) {
+      return r.reason === 'aborted' ? { kind: 'aborted' } : { kind: 'failed', reason: r.reason }
+    }
+
+    if (mine !== run) {
+      return { kind: 'aborted' }
+    }
+
+    const first = parseFirst(r.text)
+
+    if ('questions' in first) {
+      typed = first.questions.map(() => '')
+      await update($, clarify, () => ({
+        draft,
+        questions: first.questions,
+        answers: first.questions.map(() => ''),
+        step: 0,
+      }))
+
+      return { kind: 'asking', questions: first.questions }
+    }
+
+    return await place($, draft, first.prompt)
+  } finally {
+    if (mine === run) {
+      stop = null
+      await update($, isBusy, () => false)
+    }
+  }
+}
+
+// Step two: the prompt, written with the answers given; an unanswered question
+// becomes a placeholder.
+async function finish($: EngineInterface): Promise<Outcome> {
+  const c = await read($, clarify)
+
+  if (c === null) {
+    return { kind: 'failed', reason: 'no questions' }
+  }
+
+  const mine = ++run
+
+  const qa = c.questions
+    .map((one, i) => {
+      const own = (typed[i] ?? '').trim()
+      const answer = own.length > 0 ? own : (c.answers[i] ?? '').trim()
+
+      return `Q: ${one.q}\nA: ${answer.length > 0 ? answer : '(no answer)'}`
+    })
+    .join('\n\n')
+
+  await update($, isBusy, () => true)
+
+  try {
+    const r = await complete(
+      $,
+      WRITE_SYSTEM,
+      `Draft prompt:\n<draft>\n${c.draft}\n</draft>\n\nClarifying questions and the user's answers:\n<answers>\n${qa}\n</answers>\n\nWrite the rewritten prompt in ${languageOf(c.draft)}.`,
+    )
+
+    if (!r.isAnswered) {
+      return r.reason === 'aborted' ? { kind: 'aborted' } : { kind: 'failed', reason: r.reason }
+    }
+
+    if (mine !== run) {
+      return { kind: 'aborted' }
+    }
+
+    const out = await place($, c.draft, r.text.trim())
+
+    if (out.kind === 'filled') {
+      await update($, clarify, () => null)
+    }
+
+    return out
+  } finally {
+    if (mine === run) {
+      stop = null
+      await update($, isBusy, () => false)
+    }
+  }
+}
+
+// Stops the whole run: the model call, the questions; the draft stays as it was.
+async function cancel($: EngineInterface) {
+  run += 1
+  stop?.abort()
+  stop = null
+  typed = []
+  await update($, clarify, () => null)
+  await update($, isBusy, () => false)
+  $.ui.toast(words(await read($, lang)).cancelled)
+}
+
+async function tell($: EngineInterface, out: Outcome) {
+  const t = words(await read($, lang))
+
+  if (out.kind === 'filled') {
+    $.ui.toast(t.filled)
+  } else if (out.kind === 'not-filled') {
+    $.ui.toast(t.notFilled)
+  } else if (out.kind === 'failed') {
+    $.ui.toast(t.failed(out.reason))
+  }
+}
+
+export const register: Register = on => {
+  on('session.start', async ($, e, next) => {
+    await update($, isBusy, () => false)
+    await $.command.register({
+      name: 'prompt-master',
+      description: 'Rewrite a rough prompt into a strong one: /prompt-master <draft>',
+    })
+
+    return next(e)
+  })
+
+  on('command.run', { command: 'prompt-master' }, async ($, e) => {
+    const draft = e.args.trim()
+
+    if (draft.length === 0) {
+      return { text: words(await read($, lang)).usage }
+    }
+
+    const out = await start($, draft)
+    const t = words(uiLangOf(draft))
+
+    switch (out.kind) {
+      case 'filled':
+        return { text: t.cmdFilled }
+      case 'asking':
+        return { text: t.cmdAsking }
+      case 'not-filled':
+        return { text: t.cmdNotFilled(out.text) }
+      case 'failed':
+        return { text: t.cmdFailed(out.reason) }
+      case 'aborted':
+        return { text: t.cmdAborted }
+    }
+  })
+
+  on('prompt.submit', ($, e, next) => {
+    void update($, original, () => null).catch(() => undefined)
+
+    return next(e)
+  })
+
+  on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
+    if (e.props.hasSurvey) {
+      return next(e)
+    }
+
+    const busy = await read($, isBusy)
+    const before = await read($, original)
+    const asking = await read($, clarify)
+    const t = words(await read($, lang))
+    const { Box, Button, Input, Text } = $.ui.resolve(e)
+
+    const press = async () => {
+      const box = await $.prompt.read()
+      const draft = box.text.trim()
+
+      if (draft.length === 0) {
+        $.ui.toast(t.empty)
+        return
+      }
+
+      await tell($, await start($, draft))
+    }
+
+    const restore = async () => {
+      const text = await read($, original)
+
+      if (text !== null) {
+        await $.prompt.fill({ text, mode: 'replace' })
+        await update($, original, () => null)
+      }
+    }
+
+    // Keeps what was typed in the field on screen, then shows question `step`.
+    const go = async (step: number) => {
+      await update($, clarify, c => {
+        if (c === null) {
+          return c
+        }
+
+        const answers = c.answers.map((a, j) => ((typed[j] ?? '').trim().length > 0 ? (typed[j] ?? '') : a))
+
+        return { ...c, answers, step: Math.max(0, Math.min(step, c.questions.length - 1)) }
+      })
+    }
+
+    const pick = async (i: number, answer: string, isLast: boolean) => {
+      typed[i] = answer
+      await update($, clarify, c =>
+        c === null ? c : { ...c, answers: c.answers.map((a, j) => (j === i ? answer : a)) },
+      )
+
+      if (!isLast) {
+        await go(i + 1)
+      }
+    }
+
+    if (busy) {
+      return (
+        <Box flexDirection="row" flexWrap="wrap" alignItems="center" columnGap={1}>
+          <Text dimColor>{t.thinking}</Text>
+          <Button key="cancel" label={t.cancel} variant="secondary" onPress={() => cancel($)} />
+        </Box>
+      )
+    }
+
+    if (asking !== null) {
+      // A state the version before this one saved has no step: start at the first.
+      const step = Number.isInteger(asking.step) ? asking.step : 0
+      const i = Math.max(0, Math.min(step, asking.questions.length - 1))
+      const one = asking.questions[i]
+      const answer = asking.answers[i] ?? ''
+      const isLast = i === asking.questions.length - 1
+      const isCustom = answer.length > 0 && !(one?.options ?? []).includes(answer)
+
+      if (one === undefined) {
+        void update($, clarify, () => null)
+
+        return next(e)
+      }
+
+      return (
+        <Box flexDirection="column" rowGap={1}>
+          <Text bold>{t.question(i + 1, asking.questions.length)}</Text>
+          <Text>{one.q}</Text>
+          {one.options.length > 0 ? (
+            <Box flexDirection="row" flexWrap="wrap" columnGap={1} rowGap={1}>
+              {one.options.map((option, k) => (
+                <Button
+                  key={`q${i}o${k}`}
+                  label={answer === option ? `✓ ${option}` : option}
+                  variant={answer === option ? 'primary' : 'secondary'}
+                  onPress={() => pick(i, option, isLast)}
+                />
+              ))}
+            </Box>
+          ) : null}
+          <Input
+            key={`a${i}`}
+            placeholder={one.options.length > 0 ? t.orOwn : t.own}
+            value={isCustom ? answer : ''}
+            submitLabel={isLast ? t.done : t.next}
+            autoFocus
+            onInput={value => {
+              typed[i] = value
+            }}
+            onSubmit={value => {
+              void pick(i, value, isLast)
+            }}
+          />
+          <Box flexDirection="row" flexWrap="wrap" columnGap={1}>
+            {i > 0 ? <Button key="back" label={t.back} variant="secondary" onPress={() => go(i - 1)} /> : null}
+            {!isLast ? <Button key="next" label={t.forward} variant="secondary" onPress={() => go(i + 1)} /> : null}
+            <Button
+              key="write"
+              label={t.write}
+              variant="primary"
+              onPress={async () => tell($, await finish($))}
+            />
+            <Button key="cancel" label={t.cancel} variant="secondary" onPress={() => cancel($)} />
+          </Box>
+        </Box>
+      )
+    }
+
+    return (
+      <Box flexDirection="row" flexWrap="wrap" alignItems="center" columnGap={1}>
+        <Button key="rewrite" label="✨ Prompt-master" hotkey="p" onPress={press} />
+        {before !== null ? (
+          <Button key="restore" label={words(before === null ? undefined : uiLangOf(before)).restore} variant="secondary" onPress={restore} />
+        ) : null}
+      </Box>
+    )
+  })
+}

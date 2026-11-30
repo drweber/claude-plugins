@@ -1,0 +1,11 @@
+{
+  "name": "drweber",
+  "owner": { "name": "Mikalai Karytka" },
+  "plugins": [
+    {
+      "name": "prompt-master",
+      "source": "./plugins/prompt-master",
+      "description": "A Prompt-master button above the prompt box: asks clarifying questions, then rewrites your rough draft into a strong prompt before you send it"
+    }
+  ]
+}

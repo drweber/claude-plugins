@@ -1,0 +1,10 @@
+{
+  "name": "prompt-master",
+  "version": "0.2.0",
+  "description": "A Prompt-master button above the prompt box: asks clarifying questions, then rewrites your rough draft into a strong prompt before you send it",
+  "types": "./types/index.d.ts",
+  "license": "MIT",
+  "author": {
+    "name": "Mikalai Karytka"
+  }
+}
