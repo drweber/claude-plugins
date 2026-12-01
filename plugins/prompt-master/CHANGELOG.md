@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.0 (2026-12-01)
+
+- Multiple choice: on a question whose answers can hold together, the model marks it, the band says "Pick all that apply", the answer buttons switch on and off, and a typed answer is added to the picked ones instead of replacing them. Single-choice questions work as before.
+
 ## 0.2.3 (2026-12-01)
 
 - When the prompt box refuses ↩ Restore draft, the toast is in the saved draft's language, as the button is, not in the language of the last run.

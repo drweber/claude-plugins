@@ -33,7 +33,9 @@ The one-line install needs Claude Code 2.1.275 or later.
    goal, the context, constraints, the expected output and how to tell it's done.
 3. If the draft could mean several things, Prompt-master first asks up to three
    clarifying questions, one at a time. Each comes with answer buttons and a field
-   for your own answer. **← Back** and **Next →** move between questions,
+   for your own answer. Where several answers can hold together, the question says
+   "Pick all that apply": the buttons switch on and off, and what you type is added
+   to them. **← Back** and **Next →** move between questions,
    **✨ Rewrite** writes the prompt with your answers. A question you skip becomes a
    `[placeholder in brackets]` instead of a guess.
 4. The rewritten prompt replaces the draft in the box and is **not sent on its

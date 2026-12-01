@@ -269,6 +269,13 @@ test('the first reply is read as questions or as the prompt', () => {
   expect(parseFirst('{"questions": []}')).toEqual({ error: 'unusable reply' })
   expect(parseFirst('{"prompt": ""}')).toEqual({ error: 'unusable reply' })
   expect(parseFirst('{"questions": [')).toEqual({ error: 'unusable reply' })
+  // Only a literal true makes a question multiple choice.
+  expect(parseFirst('{"questions":[{"q":"Что проверить?","options":["Тесты","Линтер"],"multi":true},{"q":"Где?","options":["CI"],"multi":"yes"}]}')).toEqual({
+    questions: [
+      { q: 'Что проверить?', options: ['Тесты', 'Линтер'], multi: true },
+      { q: 'Где?', options: ['CI'] },
+    ],
+  })
 })
 
 test('a vague draft gets questions, and the answers go into the rewrite', async ($, on) => {
@@ -323,6 +330,67 @@ test('a vague draft gets questions, and the answers go into the rewrite', async 
   expect(asked[1]).toContain('A: FM')
   expect(box).toBe('Напиши код FM-модулятора и демодулятора на Python')
   expect(await ui.find({ type: 'Button', key: 'rewrite' })).toBeDefined()
+  await ui.unmount()
+})
+
+test('a multiple-choice question takes several options and a typed one', async ($, on) => {
+  let box = 'есть предложение сделать отчёт динамичнее'
+  const asked: string[] = []
+  const replies = [
+    JSON.stringify({
+      questions: [
+        { q: 'Что добавить в отчёт?', options: ['Чекбокс ACK', 'Фильтры', 'Сортировка'], multi: true },
+        { q: 'Где хранить отметки?', options: ['В файле', 'В базе'], multi: false },
+      ],
+    }),
+    'Добавь в отчёт чекбокс ACK, фильтры и экспорт в CSV',
+  ]
+
+  on('prompt.read', () => ({ value: { text: box, cursor: box.length } }))
+  on('prompt.fill', (_, e) => {
+    box = e.text
+
+    return { isFilled: true }
+  })
+  on('model.complete', (_, e) => {
+    asked.push(e.prompt)
+
+    return { value: { isAnswered: true, text: replies[asked.length - 1] ?? '', usage: USAGE } }
+  })
+  on('ui.toast', () => ({ value: undefined }))
+
+  const ui = await $.ui.mount(BAND)
+  await ui.press({ key: 'rewrite' })
+
+  expect(await ui.find({ type: 'Text', text: 'Можно выбрать несколько' })).toBeDefined()
+
+  // Options switch on and off, and the question stays on screen.
+  await ui.press({ key: 'q0o0' })
+  await ui.press({ key: 'q0o1' })
+  await ui.press({ key: 'q0o2' })
+  await ui.press({ key: 'q0o2' })
+  expect(await ui.find({ type: 'Text', text: /Что добавить/ })).toBeDefined()
+  expect((await ui.find({ type: 'Button', key: 'q0o0' }))?.props.label).toBe('✓ Чекбокс ACK')
+  expect((await ui.find({ type: 'Button', key: 'q0o2' }))?.props.label).toBe('Сортировка')
+
+  // A typed answer adds to them and moves on.
+  await ui.input({ key: 'a0', text: 'экспорт в CSV', kind: 'submit' })
+  expect(await ui.find({ type: 'Text', text: /Где хранить/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: 'Можно выбрать несколько' })).toBeUndefined()
+
+  // A single-choice question still takes one answer.
+  await ui.press({ key: 'q1o1' })
+
+  // Back on the first question, the picks and the typed answer are still there.
+  await ui.press({ key: 'back' })
+  expect((await ui.find({ type: 'Button', key: 'q0o1' }))?.props.label).toBe('✓ Фильтры')
+  expect((await ui.find({ type: 'Input', key: 'a0' }))?.props.value).toBe('экспорт в CSV')
+
+  await ui.press({ key: 'write' })
+
+  expect(asked[1]).toContain('A: Чекбокс ACK, Фильтры, экспорт в CSV')
+  expect(asked[1]).toContain('A: В базе')
+  expect(box).toBe('Добавь в отчёт чекбокс ACK, фильтры и экспорт в CSV')
   await ui.unmount()
 })
 

@@ -25,12 +25,12 @@ const ASK_SYSTEM = `You are a prompt engineer. The user gives you a rough draft 
 
 Ask clarifying questions when a rewrite would have to guess: the draft could mean several different things, names a thing without saying what to do with it, or misses the goal, the subject or a requirement that changes the result. A few words with no verb (for example "modulator demodulator") almost always need questions. Do not ask about details a rewrite can simply leave open.
 
-Ask at most ${MAX_QUESTIONS} questions, the most important first. Each question is short and concrete (one line) and comes with 2 to 4 likely answers the user can pick, each at most 3 words, no parentheses. Questions and answers are in the language the request names.
+Ask at most ${MAX_QUESTIONS} questions, the most important first. Each question is short and concrete (one line) and comes with 2 to 4 likely answers the user can pick, each at most 3 words, no parentheses. Questions and answers are in the language the request names. Set "multi" to true on a question whose answers can hold together, so the user may pick several (which parts to include, which checks to run); set it to false when the answers exclude each other.
 
 ${RULES}
 
 Reply with JSON only, no code fence, in exactly one of these two shapes:
-{"questions": [{"q": "question", "options": ["answer 1", "answer 2"]}]}
+{"questions": [{"q": "question", "options": ["answer 1", "answer 2"], "multi": false}]}
 {"prompt": "the rewritten prompt"}`
 
 const WRITE_SYSTEM = `You are a prompt engineer. The user gives you a rough draft of a prompt they are about to send to Claude, an AI coding and writing assistant, with their answers to your clarifying questions. Rewrite the draft into a strong prompt that builds the answers in. Where a question went unanswered and the detail matters, leave a short placeholder in square brackets, e.g. [which file?], instead of guessing.
@@ -108,6 +108,7 @@ const TEXT = {
     failed: (reason: string) => `Prompt-master: that did not work (${reason})`,
     empty: 'Nothing in the prompt box. Type a draft first, or use /prompt-master <draft>',
     question: (i: number, n: number) => `✨ Prompt-master · question ${i} of ${n}`,
+    several: 'Pick all that apply',
     orOwn: 'or type your own',
     own: 'your answer',
     done: 'done',
@@ -136,6 +137,7 @@ const TEXT = {
     failed: (reason: string) => `Prompt-master: не получилось (${reason})`,
     empty: 'Не вижу текста в поле ввода. Напиши черновик или используй /prompt-master <черновик>',
     question: (i: number, n: number) => `✨ Prompt-master · вопрос ${i} из ${n}`,
+    several: 'Можно выбрать несколько',
     orOwn: 'или свой ответ',
     own: 'твой ответ',
     done: 'готово',
@@ -217,7 +219,7 @@ export function parseFirst(text: string): { questions: Question[] } | { prompt: 
     }
 
     if (Array.isArray(v.questions)) {
-      const questions = (v.questions as { q?: unknown; options?: unknown }[])
+      const questions = (v.questions as { q?: unknown; options?: unknown; multi?: unknown }[])
         .filter(one => one !== null && typeof one === 'object' && typeof one.q === 'string' && one.q.trim().length > 0)
         .slice(0, MAX_QUESTIONS)
         .map(one => ({
@@ -225,6 +227,7 @@ export function parseFirst(text: string): { questions: Question[] } | { prompt: 
           options: Array.isArray(one.options)
             ? one.options.filter((o): o is string => typeof o === 'string').slice(0, 4)
             : [],
+          ...(one.multi === true ? { multi: true } : {}),
         }))
 
       if (questions.length > 0) {
@@ -326,6 +329,14 @@ async function start($: EngineInterface, draft: string): Promise<Outcome> {
   }
 }
 
+// The options picked on multiple-choice question `i`; state an older version
+// saved has none.
+function chosenOf(c: NonNullable<Clarify>, i: number): string[] {
+  const picked = c.chosen?.[i]
+
+  return Array.isArray(picked) ? picked.filter(o => typeof o === 'string') : []
+}
+
 // Step two: the prompt, written with the answers given; an unanswered question
 // becomes a placeholder.
 async function finish($: EngineInterface): Promise<Outcome> {
@@ -340,7 +351,9 @@ async function finish($: EngineInterface): Promise<Outcome> {
   const qa = c.questions
     .map((one, i) => {
       const own = typed[i]
-      const answer = (own !== undefined ? own : (c.answers[i] ?? '')).trim()
+      const text = (own !== undefined ? own : (c.answers[i] ?? '')).trim()
+      // A multiple-choice answer is the options picked, then what was typed.
+      const answer = one.multi === true ? [...chosenOf(c, i), ...(text.length > 0 ? [text] : [])].join(', ') : text
 
       return `Q: ${one.q}\nA: ${answer.length > 0 ? answer : '(no answer)'}`
     })
@@ -510,6 +523,21 @@ export const register: Register = on => {
       }
     }
 
+    // Multiple choice: an option is switched on or off, and the question stays.
+    const toggle = async (i: number, option: string) => {
+      await update($, clarify, c => {
+        if (c === null) {
+          return c
+        }
+
+        const was = chosenOf(c, i)
+        const now = was.includes(option) ? was.filter(o => o !== option) : [...was, option]
+        const chosen = c.questions.map((_, j) => (j === i ? now : chosenOf(c, j)))
+
+        return { ...c, answers: c.answers.map((a, j) => typed[j] ?? a), chosen }
+      })
+    }
+
     if (busy) {
       return (
         <Box flexDirection="row" flexWrap="wrap" alignItems="center" columnGap={1}>
@@ -526,7 +554,11 @@ export const register: Register = on => {
       const one = asking.questions[i]
       const answer = asking.answers[i] ?? ''
       const isLast = i === asking.questions.length - 1
-      const isCustom = answer.length > 0 && !(one?.options ?? []).includes(answer)
+      const isMulti = one?.multi === true
+      const chosen = chosenOf(asking, i)
+      // On a multiple-choice question the field holds only what was typed.
+      const isCustom = answer.length > 0 && (isMulti || !(one?.options ?? []).includes(answer))
+      const isOn = (option: string) => (isMulti ? chosen.includes(option) : answer === option)
 
       if (one === undefined) {
         void update($, clarify, () => null)
@@ -538,14 +570,15 @@ export const register: Register = on => {
         <Box flexDirection="column" rowGap={1}>
           <Text bold>{t.question(i + 1, asking.questions.length)}</Text>
           <Text>{one.q}</Text>
+          {isMulti ? <Text dimColor>{t.several}</Text> : null}
           {one.options.length > 0 ? (
             <Box flexDirection="row" flexWrap="wrap" columnGap={1} rowGap={1}>
               {one.options.map((option, k) => (
                 <Button
                   key={`q${i}o${k}`}
-                  label={answer === option ? `✓ ${option}` : option}
-                  variant={answer === option ? 'primary' : 'secondary'}
-                  onPress={() => pick(i, option, isLast)}
+                  label={isOn(option) ? `✓ ${option}` : option}
+                  variant={isOn(option) ? 'primary' : 'secondary'}
+                  onPress={() => (isMulti ? toggle(i, option) : pick(i, option, isLast))}
                 />
               ))}
             </Box>
@@ -562,7 +595,13 @@ export const register: Register = on => {
               typed[i] = value.length > 0 ? value : isCustom ? '' : undefined
             }}
             onSubmit={value => {
-              void pick(i, value, isLast)
+              if (isMulti) {
+                // A typed answer adds to the options picked; it never replaces them.
+                typed[i] = value
+                void go(isLast ? i : i + 1)
+              } else {
+                void pick(i, value, isLast)
+              }
             }}
           />
           <Box flexDirection="row" flexWrap="wrap" columnGap={1}>
