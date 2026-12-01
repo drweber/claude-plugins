@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.3 (2026-12-01)
+
+- When the prompt box refuses ↩ Restore draft, the toast is in the saved draft's language, as the button is, not in the language of the last run.
+
 ## 0.2.2 (2026-11-30)
 
 - ↩ Restore draft keeps the saved draft and its button when the prompt box does not take the text, and says so, instead of losing the draft.

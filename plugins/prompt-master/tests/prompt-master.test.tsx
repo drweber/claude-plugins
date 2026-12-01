@@ -152,6 +152,56 @@ test('restore keeps the saved draft when the prompt box refuses it', async ($, o
   await ui.unmount()
 })
 
+test('a refused restore speaks the saved draft language, not the last run', async ($, on) => {
+  let box = 'write a backup script'
+  let isTaking = true
+  let calls = 0
+  const toasts: string[] = []
+
+  on('prompt.read', () => ({ value: { text: box, cursor: box.length } }))
+  on('prompt.fill', (_, e) => {
+    if (!isTaking) {
+      return { isFilled: false }
+    }
+
+    box = e.text
+
+    return { isFilled: true }
+  })
+  on('model.complete', () => {
+    calls += 1
+
+    return {
+      value: {
+        isAnswered: true,
+        text: calls === 1 ? '{"prompt":"Write a bash backup script"}' : '{"questions":[{"q":"Что именно?","options":["CLI"]}]}',
+        usage: { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
+      },
+    }
+  })
+  on('ui.toast', (_, e) => {
+    toasts.push(e.text)
+
+    return { value: undefined }
+  })
+
+  const ui = await $.ui.mount(BAND)
+  await ui.press({ key: 'rewrite' })
+
+  // A Russian run that is cancelled leaves the English draft saved.
+  box = 'сделай штуку'
+  await ui.press({ key: 'rewrite' })
+  await ui.press({ key: 'cancel' })
+
+  expect((await ui.find({ type: 'Button', key: 'restore' }))?.props.label).toBe('↩ Restore draft')
+
+  isTaking = false
+  await ui.press({ key: 'restore' })
+
+  expect(toasts[toasts.length - 1]).toBe('Prompt-master: the prompt box did not take the draft. It is still saved: press ↩ Restore draft to try again')
+  await ui.unmount()
+})
+
 test('the draft language comes from its letters', () => {
   expect(languageOf('напиши тест')).toBe('Russian')
   expect(languageOf('сделай мне скрипт')).toBe('Russian')

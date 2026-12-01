@@ -476,9 +476,10 @@ export const register: Register = on => {
 
       const filled = await $.prompt.fill({ text, mode: 'replace' })
 
-      // A box that did not take the draft keeps it saved, with the button.
+      // A box that did not take the draft keeps it saved, with the button. The
+      // toast speaks the saved draft's language, as the button does.
       if (!filled.isFilled) {
-        $.ui.toast(t.notRestored)
+        $.ui.toast(words(uiLangOf(text)).notRestored)
         return
       }
 
