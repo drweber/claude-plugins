@@ -585,3 +585,100 @@ test('a cleared typed answer is not sent', async ($, on) => {
   expect(asked[1]).toContain('Q: Какой сигнал?\nA: (no answer)')
   await ui.unmount()
 })
+
+test('the folder and the chat so far go to the model with the draft', async ($, on) => {
+  let box = 'почини это'
+  const asked: string[] = []
+  const read: string[] = []
+  const replies = [JSON.stringify({ questions: [{ q: 'Какой тест?', options: ['Юнит', 'E2E'] }] }), 'Почини падающий тест']
+
+  on('session.cwd', () => ({ value: '/work/shop' }))
+  on('fs.list', () => ({
+    value: [
+      { name: 'src', kind: 'dir', size: 0, mtimeMs: 0, isLink: false },
+      { name: 'package.json', kind: 'file', size: 1, mtimeMs: 0, isLink: false },
+      { name: '.env', kind: 'file', size: 1, mtimeMs: 0, isLink: false },
+    ],
+  }))
+  on('fs.read', (_, e) => {
+    read.push(e.path.split('/').at(-1) ?? '')
+
+    if (!e.path.endsWith('/AGENTS.md')) {
+      throw new Error('ENOENT')
+    }
+
+    return { value: 'Run bun test before you finish.' }
+  })
+  on('session.messages', () => ({
+    value: [
+      { role: 'user', text: 'Тест cart.test.ts падает на скидках', toolUses: [] },
+      {
+        role: 'assistant',
+        text: '',
+        toolUses: [{ tool_use_id: 't1', tool: 'Read', input: { file_path: 'src/cart.ts' } }],
+      },
+      { role: 'assistant', text: 'Нашёл: округление в applyDiscount.', toolUses: [] },
+    ],
+  }))
+  on('prompt.read', () => ({ value: { text: box, cursor: box.length } }))
+  on('prompt.fill', (_, e) => {
+    box = e.text
+
+    return { isFilled: true }
+  })
+  on('model.complete', (_, e) => {
+    asked.push(e.prompt)
+
+    return { value: { isAnswered: true, text: replies[asked.length - 1] ?? '', usage: USAGE } }
+  })
+  on('ui.toast', () => ({ value: undefined }))
+
+  const ui = await $.ui.mount(BAND)
+  await ui.press({ key: 'rewrite' })
+  await ui.press({ key: 'q0o0' })
+  await ui.press({ key: 'write' })
+
+  expect(read).toEqual(['CLAUDE.md', 'AGENTS.md', 'README.md', 'CLAUDE.md', 'AGENTS.md', 'README.md'])
+
+  for (const prompt of asked) {
+    expect(prompt).toContain('Working directory: /work/shop')
+    expect(prompt).toContain('Top-level entries: src/, package.json')
+    expect(prompt).not.toContain('.env')
+    expect(prompt).toContain('<file name="AGENTS.md">\nRun bun test before you finish.\n</file>')
+    expect(prompt).toContain('Files touched in this chat: src/cart.ts')
+    expect(prompt).toContain('User: Тест cart.test.ts падает на скидках\n\nClaude: Нашёл: округление в applyDiscount.')
+    expect(prompt.indexOf('<context>')).toBeLessThan(prompt.indexOf('<draft>'))
+  }
+
+  expect(box).toBe('Почини падающий тест')
+  await ui.unmount()
+})
+
+test('a fresh chat with nothing to read still gets a rewrite', async ($, on) => {
+  let box = 'write a backup script'
+  const asked: string[] = []
+
+  on('session.cwd', () => {
+    throw new Error('no cwd')
+  })
+  on('session.messages', () => ({ value: [] }))
+  on('prompt.read', () => ({ value: { text: box, cursor: box.length } }))
+  on('prompt.fill', (_, e) => {
+    box = e.text
+
+    return { isFilled: true }
+  })
+  on('model.complete', (_, e) => {
+    asked.push(e.prompt)
+
+    return { value: { isAnswered: true, text: 'Write a bash backup script', usage: USAGE } }
+  })
+  on('ui.toast', () => ({ value: undefined }))
+
+  const ui = await $.ui.mount(BAND)
+  await ui.press({ key: 'rewrite' })
+
+  expect(asked[0]?.startsWith('Draft prompt:')).toBe(true)
+  expect(box).toBe('Write a bash backup script')
+  await ui.unmount()
+})

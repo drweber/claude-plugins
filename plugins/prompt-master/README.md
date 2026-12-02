@@ -38,7 +38,12 @@ The one-line install needs Claude Code 2.1.275 or later.
    to them. **← Back** and **Next →** move between questions,
    **✨ Rewrite** writes the prompt with your answers. A question you skip becomes a
    `[placeholder in brackets]` instead of a guess.
-4. The rewritten prompt replaces the draft in the box and is **not sent on its
+4. The model sees where you work and what the chat is about: the session's folder
+   (its path, top-level names, the start of `CLAUDE.md`, `AGENTS.md` and
+   `README.md`) and the latest messages of the current chat with the files touched
+   in it. So "fix this" in an ongoing chat becomes a prompt about that bug, and it
+   does not ask what the chat already says.
+5. The rewritten prompt replaces the draft in the box and is **not sent on its
    own**: read it and press Enter. **↩ Restore draft** puts the original back.
 
 **✕ Cancel** stops everything at any step, the model call and the questions; the
@@ -56,15 +61,19 @@ Fallback: `/prompt-master <draft>` does the same for the text after the command.
 ## Cost
 
 Each rewrite is one or two `sonnet` calls made through your Claude Code session, so
-they count toward your usage like any other request. Only the draft (and your
-answers) go to the model.
+they count toward your usage like any other request. Each call sends the draft,
+your answers, and the context: the folder's path and top-level names (dotfiles left
+out), the first 2.5 KB of each of `CLAUDE.md`, `AGENTS.md` and `README.md`, and up to
+8000 characters of the chat's latest 12 messages (their text, no tool output) with
+the paths of files touched in them. That is a few thousand tokens more per call.
 
 ## Limits
 
 - Claude Code only. It is built on Claude Code's mod API (the band above the prompt
   box, reading and filling the prompt, model calls through the session), so it does
   not run in Cursor, Codex CLI, Gemini CLI or the claude.ai chat.
-- It rewrites what you typed; it does not read your project files to add context.
+- It reads only the files named above, not the rest of the project, and only the
+  text of recent chat messages, not tool output.
 
 ## Develop
 
