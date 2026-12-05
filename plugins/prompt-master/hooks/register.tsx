@@ -133,12 +133,6 @@ const TEXT = {
     forward: 'Next →',
     write: '✨ Rewrite',
     restore: '↩ Restore draft',
-    usage: 'Usage: /prompt-master <rough draft of a prompt>',
-    cmdFilled: 'The rewritten prompt is in the prompt box: check it and send.',
-    cmdAsking: 'Prompt-master has clarifying questions: answer them in the band above the prompt box.',
-    cmdNotFilled: (text: string) => `Prompt-master (the prompt box did not take the text, copy it):\n\n${text}`,
-    cmdFailed: (reason: string) => `Prompt-master: that did not work (${reason}).`,
-    cmdAborted: 'Prompt-master: cancelled.',
   },
   ru: {
     thinking: '✨ Prompt-master думает…',
@@ -162,12 +156,6 @@ const TEXT = {
     forward: 'Далее →',
     write: '✨ Переписать',
     restore: '↩ Вернуть черновик',
-    usage: 'Использование: /prompt-master <черновик промпта>',
-    cmdFilled: 'Промпт переписан и стоит в поле ввода — проверь и отправь.',
-    cmdAsking: 'Prompt-master задал уточняющие вопросы — ответь в полосе над полем ввода.',
-    cmdNotFilled: (text: string) => `Prompt-master (поле ввода не приняло текст, скопируй):\n\n${text}`,
-    cmdFailed: (reason: string) => `Prompt-master: не получилось (${reason}).`,
-    cmdAborted: 'Prompt-master: отменено.',
   },
 } as const
 
@@ -505,36 +493,8 @@ async function tell($: EngineInterface, out: Outcome) {
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     await update($, isBusy, () => false)
-    await $.command.register({
-      name: 'prompt-master',
-      description: 'Rewrite a rough prompt into a strong one: /prompt-master <draft>',
-    })
 
     return next(e)
-  })
-
-  on('command.run', { command: 'prompt-master' }, async ($, e) => {
-    const draft = e.args.trim()
-
-    if (draft.length === 0) {
-      return { text: words(await read($, lang)).usage }
-    }
-
-    const out = await start($, draft)
-    const t = words(uiLangOf(draft))
-
-    switch (out.kind) {
-      case 'filled':
-        return { text: t.cmdFilled }
-      case 'asking':
-        return { text: t.cmdAsking }
-      case 'not-filled':
-        return { text: t.cmdNotFilled(out.text) }
-      case 'failed':
-        return { text: t.cmdFailed(out.reason) }
-      case 'aborted':
-        return { text: t.cmdAborted }
-    }
   })
 
   on('prompt.submit', ($, e, next) => {
