@@ -8,7 +8,7 @@ only the ones you use.
 
 | Plugin | What it does | Version |
 | --- | --- | --- |
-| [prompt-master](plugins/prompt-master) | A button above the prompt box that asks clarifying questions, then rewrites your rough draft into a strong prompt before you send it | 0.4.0 |
+| [prompt-master](plugins/prompt-master) | A button above the prompt box that asks clarifying questions, then rewrites your rough draft into a strong prompt before you send it | 0.5.0 |
 
 ## Install
 

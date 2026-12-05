@@ -1,9 +1,15 @@
 # Changelog
 
+## 0.5.0 (2026-12-05)
+
+- `/prompt-master <draft>` is now a skill, so it works in a new chat too, where the band above the prompt box isn't shown yet. Claude asks the same clarifying questions in the chat (up to three, with answers to pick), then replies with the rewritten prompt in a block to copy, without doing the task.
+- The mod no longer registers its own `/prompt-master` command, which filled the prompt box; the ✨ Prompt-master button still does.
+
 ## 0.4.0 (2026-12-02)
 
 - The rewrite knows where you work: the session's folder path, its top-level file names and the start of its `CLAUDE.md`, `AGENTS.md` and `README.md` go to the model with the draft.
 - The rewrite knows what the chat was about: the latest messages and the files touched in it go along too, so "fix this" or "continue" in an ongoing chat becomes a prompt about that work, and the model does not ask what the chat already answers.
+
 ## 0.3.0 (2026-12-01)
 
 - Multiple choice: on a question whose answers can hold together, the model marks it, the band says "Pick all that apply", the answer buttons switch on and off, and a typed answer is added to the picked ones instead of replacing them. Single-choice questions work as before.

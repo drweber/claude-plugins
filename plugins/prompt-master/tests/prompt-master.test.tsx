@@ -31,28 +31,18 @@ test('a survey takes the band', async $ => {
   await ui.unmount()
 })
 
-test('/prompt-master rewrites its argument into the box', async ($, on) => {
-  let box = ''
-  on('command.register', () => ({ value: { command: 'prompt-master' } }))
-  on('session.start', (_, e) => ({ cwd: e.cwd }))
-  on('prompt.fill', (_, e) => {
-    box = e.text
+test('the mod registers no /prompt-master command: the skill of the same name serves it', async ($, on) => {
+  const registered: string[] = []
+  on('command.register', (_, e) => {
+    registered.push(e.name)
 
-    return { isFilled: true }
+    return { value: { command: e.name } }
   })
-  on('model.complete', () => ({
-    value: {
-      isAnswered: true,
-      text: 'Сильный промпт',
-      usage: { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
-    },
-  }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
 
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
-  const r = await $.command.run({ command: 'prompt-master', args: 'черновик', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 } })
 
-  expect(box).toBe('Сильный промпт')
-  expect(r.text).toContain('Промпт переписан')
+  expect(registered).toEqual([])
 })
 
 test('the button rewrites the draft and can put it back', async ($, on) => {
@@ -226,10 +216,12 @@ test('a Cyrillic quote in an English draft does not make it Russian', () => {
 })
 
 test('an English draft quoting a Russian label is not rewritten in Russian', async ($, on) => {
+  const draft = "Fix the 'Сохранить' button on the settings page so it saves the form"
   const asked: string[] = []
-  on('command.register', () => ({ value: { command: 'prompt-master' } }))
+  on('prompt.read', () => ({ value: { text: draft, cursor: draft.length } }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('prompt.fill', () => ({ isFilled: true }))
+  on('ui.toast', () => ({ value: undefined }))
   on('model.complete', (_, e) => {
     asked.push(e.prompt)
 
@@ -243,16 +235,13 @@ test('an English draft quoting a Russian label is not rewritten in Russian', asy
   })
 
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
-  await $.command.run({
-    command: 'prompt-master',
-    args: "Fix the 'Сохранить' button on the settings page so it saves the form",
-    origin: { kind: 'composer' },
-    presentation: { isFullscreen: false, columns: 80 },
-  })
+  const ui = await $.ui.mount(BAND)
+  await ui.press({ key: 'rewrite' })
 
   expect(asked.length).toBe(1)
   expect(asked[0]).not.toContain('Write in Russian.')
   expect(asked[0]).toContain('Write in the same language as the draft.')
+  await ui.unmount()
 })
 
 test('the first reply is read as questions or as the prompt', () => {
